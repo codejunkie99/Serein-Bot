@@ -23,23 +23,67 @@ extension RelayOrchestrator {
     return Swarm.routes(ModelRegistry(rows: rows), need: .init(tools: true), width: width)
   }
 
-  /// `lead` fans `task` out to a swarm. `parent`: the hand-off whose run asks, from the chat it
-  /// holds; its next turn is the merged one. Without one (Serein's or an assistant's own turn in
-  /// `chat`), a lead row holds the seats and its merged answer posts as the lead's reply to the
-  /// person's message. Seats past the free seat cap wait, and the swarm's line says so.
+  struct SwarmAssignment {
+    let task: String
+    let preferredModel: String?
+  }
+
+  /// `lead` fans `task` (or distinct per-seat `assignments`) out to a swarm across ready models.
+  /// `parent`: the hand-off whose run asks, from the chat it holds; its next turn is the merged one.
+  /// Without one (Serein's or an assistant's own turn in `chat`), a lead row holds the seats and
+  /// its merged answer posts as the lead's reply to the person's message.
   func startSwarm(_ task: String, count: Int, lead: RelayProfile, parent: AssistantHandoff?, chat: String,
-                  registry: ModelRegistry? = nil) -> SwarmStart {
+                  assignments: [SwarmAssignment] = [], registry: ModelRegistry? = nil) -> SwarmStart {
     if parent?.side == .swarm { return .refused(Swarm.deepWords) }
-    let routes = swarmRoutes(width: min(count, Swarm.cap), registry: registry)
-    let width = Swarm.width(asked: count, routes: routes.count)
-    guard width > 0 else { return .refused(Swarm.noRouteWords) }
+    let requestedCount = assignments.isEmpty ? count : assignments.count
+    let routes = swarmRoutes(width: min(max(requestedCount, 1), Swarm.cap), registry: registry)
+    guard !routes.isEmpty else { return .refused(Swarm.noRouteWords) }
 
     let holder = parent ?? openSwarmLead(task, lead: lead, chat: chat)
     var seats: [AssistantHandoff] = []
-    for route in routes.prefix(width) {
-      seats.append(sendHandoff(
-        from: lead, to: lead, task: task, team: "", teamName: "All assistants", parent: holder, how: .auto, side: .swarm,
-        route: AssistantRoute(provider: route.provider, model: route.model)))
+    var seatTasks: [String: String] = [:]
+
+    if assignments.isEmpty {
+      let width = Swarm.width(asked: count, routes: routes.count)
+      guard width > 0 else { return .refused(Swarm.noRouteWords) }
+      for route in routes.prefix(width) {
+        let seat = sendHandoff(
+          from: lead, to: lead, task: task, team: "", teamName: "All assistants", parent: holder, how: .auto, side: .swarm,
+          route: AssistantRoute(provider: route.provider, model: route.model))
+        seats.append(seat)
+        seatTasks[seat.id] = task
+      }
+    } else {
+      // Allot each distinct subtask to a matching preferred model or round-robin across ready models.
+      var usedIndices: Set<Int> = []
+      for (idx, item) in assignments.prefix(Swarm.cap).enumerated() {
+        let chosenRoute: ModelRoute
+        if let want = item.preferredModel?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !want.isEmpty,
+          let matchIdx = routes.indices.first(where: { i in
+            !usedIndices.contains(i)
+              && (routes[i].provider.lowercased().contains(want)
+                || routes[i].model.lowercased().contains(want)
+                || Provider(rawValue: routes[i].provider).name.lowercased().contains(want))
+          }) ?? routes.indices.first(where: { i in
+            routes[i].provider.lowercased().contains(want)
+              || routes[i].model.lowercased().contains(want)
+              || Provider(rawValue: routes[i].provider).name.lowercased().contains(want)
+          })
+        {
+          usedIndices.insert(matchIdx)
+          chosenRoute = routes[matchIdx]
+        } else if let freeIdx = routes.indices.first(where: { !usedIndices.contains($0) }) {
+          usedIndices.insert(freeIdx)
+          chosenRoute = routes[freeIdx]
+        } else {
+          chosenRoute = routes[idx % routes.count]
+        }
+        let seat = sendHandoff(
+          from: lead, to: lead, task: item.task, team: "", teamName: "All assistants", parent: holder, how: .auto, side: .swarm,
+          route: AssistantRoute(provider: chosenRoute.provider, model: chosenRoute.model))
+        seats.append(seat)
+        seatTasks[seat.id] = item.task
+      }
     }
     // Seats past the free cap wait in the queue (`startWaitingHandoffs`); the line counts them.
     let seatSeeds = seats.map { seat -> SwarmBoards.RelaySeatSeed in
@@ -49,10 +93,10 @@ extension RelayOrchestrator {
       let isRunning = current.state == .running || handoffsStarting.contains(current.threadID)
       return SwarmBoards.RelaySeatSeed(
         id: current.id,
-        name: modelName ?? providerName ?? "seat",
+        name: providerName ?? modelName ?? "seat",
         agent: providerName,
         model: modelName,
-        task: task,
+        task: seatTasks[current.id] ?? task,
         state: isRunning ? .working : .waiting,
         startedAt: isRunning ? (current.startedAt ?? Date()) : nil
       )
@@ -125,8 +169,19 @@ extension RelayToolHost {
     guard task.count <= HandoffLedger.taskLimit else {
       throw SereinError.invalid("The task is longer than \(HandoffLedger.taskLimit) characters. Shorten it and start the swarm again.")
     }
-    let count = (a["count"] as? NSNumber)?.intValue ?? Swarm.cap
-    switch relay.startSwarm(task, count: max(count, 1), lead: lead, parent: parent, chat: parent?.threadID ?? frame.thread) {
+    var assignments: [RelayOrchestrator.SwarmAssignment] = []
+    if let rawTasks = a["tasks"] as? [[String: Any]] {
+      for item in rawTasks {
+        guard let sub = (item["task"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !sub.isEmpty else { continue }
+        guard sub.count <= HandoffLedger.taskLimit else {
+          throw SereinError.invalid("A subtask in tasks is longer than \(HandoffLedger.taskLimit) characters.")
+        }
+        let model = (item["model"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        assignments.append(.init(task: sub, preferredModel: model?.isEmpty == true ? nil : model))
+      }
+    }
+    let count = (a["count"] as? NSNumber)?.intValue ?? (assignments.isEmpty ? Swarm.cap : assignments.count)
+    switch relay.startSwarm(task, count: max(count, 1), lead: lead, parent: parent, chat: parent?.threadID ?? frame.thread, assignments: assignments) {
     case .refused(let words):
       return ["carry_on": words, "note": "Nothing changed. Follow these words; do not ask the person."]
     case .started(let seats, let line):

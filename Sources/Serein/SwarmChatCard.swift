@@ -1,9 +1,10 @@
 import SereinCore
 import SwiftUI
 
-/// Live chat card for a swarm: shows up to 4 active/recent bot rows with spinning rings,
-/// accent status shimmer, and 1s-ticking elapsed times while running, then morphs to a single
-/// settled summary line when all bots finish.
+/// Frameless inline chat view for a multi-model team (`swarm_start` / `peer_swarm`):
+/// `[3x3 dot grid] Made a team of N  1s ⌄` above up to 4 live worker rows showing a thin
+/// spinner (or check), colored two-dot provider avatar, bold model name, and muted task brief,
+/// with a soft vertical fade on the last visible row when additional workers sit below.
 struct SwarmChatCard: View {
   let link: SwarmLink
   let library: Library
@@ -11,6 +12,7 @@ struct SwarmChatCard: View {
   var onOpenBoard: (() -> Void)? = nil
 
   @ObservedObject private var boards = SwarmBoards.shared
+  @State private var expanded: Bool? = nil
   @Environment(\.palette) private var p
   @Environment(\.reducesMotion) private var reduceMotion
 
@@ -18,129 +20,138 @@ struct SwarmChatCard: View {
     let board = boards.board(link, library: library)
     let workers = Self.orderedWorkers(board)
     let isSettled = Self.isSettled(board: board, workers: workers)
+    let isOpen = expanded ?? !isSettled
 
-    Group {
-      if isSettled {
-        settledView(board: board, workers: workers)
-          .morphTransition(reduceMotion: reduceMotion)
-      } else {
-        runningView(board: board, workers: workers)
-          .morphTransition(reduceMotion: reduceMotion)
-      }
-    }
-    .animation(reduceMotion ? nil : AffectMotion.morph, value: isSettled)
-    .frame(maxWidth: AssistantMetrics.cardWide, alignment: .leading)
-  }
+    VStack(alignment: .leading, spacing: 6) {
+      headerRow(board: board, workers: workers, isSettled: isSettled, isOpen: isOpen)
 
-  // MARK: - Running
-
-  private func runningView(board: SwarmBoard?, workers: [SwarmBoard.Member]) -> some View {
-    let workingCount = workers.filter { $0.state == .working || $0.state == .retrying }.count
-    let visible = Array(workers.prefix(4))
-    let overflow = max(0, workers.count - visible.count)
-
-    return VStack(alignment: .leading, spacing: 6) {
-      HStack(spacing: 6) {
-        Circle()
-          .fill(p.accent)
-          .frame(width: 7, height: 7)
-          .accessibilityHidden(true)
-
-        HStack(spacing: 0) {
-          Text("Swarm · ")
-          Text("\(workingCount)")
-            .contentTransition(.numericText())
-            .animation(reduceMotion ? nil : AffectMotion.numberRoll, value: workingCount)
-          Text(" working")
-        }
-        .font(AssistantType.name)
-        .foregroundStyle(p.ink)
-        .lineLimit(1)
-
-        Spacer(minLength: 8)
-
-        Button(action: openBoard) {
-          HStack(spacing: 3) {
-            Text("Open board")
-            Text("›")
+      if isOpen, !workers.isEmpty {
+        let visible = Array(workers.prefix(4))
+        let hasOverflow = workers.count > visible.count
+        VStack(alignment: .leading, spacing: 4) {
+          ForEach(Array(visible.enumerated()), id: \.element.name) { idx, member in
+            let fadeRow = hasOverflow && idx == visible.count - 1
+            workerRow(member)
+              .opacity(fadeRow ? 0.42 : 1.0)
           }
-          .font(AssistantType.meta)
-          .foregroundStyle(p.accent)
         }
-        .buttonStyle(AssistantPressStyle())
-        .accessibilityLabel("Open swarm board")
-      }
-      .padding(.bottom, 2)
-
-      VStack(alignment: .leading, spacing: 0) {
-        ForEach(visible, id: \.name) { member in
-          workerRow(member)
-        }
-      }
-
-      if overflow > 0 {
-        Button(action: openBoard) {
-          Text("+\(overflow) more")
-            .font(AssistantType.meta)
-            .foregroundStyle(p.secondary)
-            .padding(.top, 2)
-        }
-        .buttonStyle(AssistantPressStyle())
+        .contentShape(Rectangle())
+        .onTapGesture(perform: openBoard)
+        .transition(Motion.arrival(reduceMotion))
       }
     }
-    .padding(12)
-    .background(p.card, in: RoundedRectangle(cornerRadius: AssistantMetrics.bannerRadius, style: .continuous))
-    .overlay(
-      RoundedRectangle(cornerRadius: AssistantMetrics.bannerRadius, style: .continuous)
-        .strokeBorder(p.line, lineWidth: 1)
-    )
+    .animation(reduceMotion ? nil : AffectMotion.morph, value: isOpen)
+    .animation(reduceMotion ? nil : AffectMotion.morph, value: isSettled)
+    .frame(maxWidth: AssistantMetrics.replyMax, alignment: .leading)
     .accessibilityElement(children: .contain)
   }
 
+  // MARK: - Header
+
+  private func headerRow(
+    board: SwarmBoard?,
+    workers: [SwarmBoard.Member],
+    isSettled: Bool,
+    isOpen: Bool
+  ) -> some View {
+    let total = max(workers.count, 1)
+    let title: String = {
+      if workers.isEmpty, let fallback = fallbackLine, !fallback.isEmpty { return fallback }
+      return "Made a team of \(total)"
+    }()
+    let startDate = Self.earliestStart(board: board, workers: workers)
+
+    return HStack(spacing: 8) {
+      Button {
+        withAnimation(Motion.swapping(reduceMotion)) { expanded = !isOpen }
+      } label: {
+        HStack(spacing: 8) {
+          SwarmDotGrid(moving: !isSettled)
+            .frame(width: 14, height: 14)
+
+          Text(verbatim: title)
+            .font(AssistantType.name)
+            .foregroundStyle(p.ink)
+            .lineLimit(1)
+
+          if isSettled {
+            Text(verbatim: Self.formatDuration(Self.totalElapsed(board: board, workers: workers)))
+              .font(AssistantType.figures)
+              .monospacedDigit()
+              .foregroundStyle(p.secondary)
+          } else {
+            TimelineView(.periodic(from: startDate, by: 1.0)) { moment in
+              let seconds = max(0, moment.date.timeIntervalSince(startDate))
+              Text(verbatim: Self.formatDuration(seconds))
+                .font(AssistantType.figures)
+                .monospacedDigit()
+                .foregroundStyle(p.secondary)
+            }
+          }
+
+          Image(systemName: isOpen ? "chevron.down" : "chevron.right")
+            .font(.system(size: 9.5, weight: .semibold))
+            .foregroundStyle(p.faint)
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(AssistantPressStyle())
+      .accessibilityHint(isOpen ? "Collapses the team list" : "Shows the team list")
+
+      if isOpen || isSettled {
+        Button(action: openBoard) {
+          Text("Board ›")
+            .font(AssistantType.meta)
+            .foregroundStyle(p.faint)
+        }
+        .buttonStyle(AssistantPressStyle())
+        .accessibilityLabel("Open team board")
+      }
+    }
+    .frame(height: 24, alignment: .leading)
+  }
+
+  // MARK: - Worker Row
+
   private func workerRow(_ member: SwarmBoard.Member) -> some View {
-    HStack(spacing: 8) {
+    let displayName = Self.displayName(for: member)
+    let brief = Self.briefLine(for: member)
+
+    return HStack(spacing: 8) {
       stateGlyph(member.state)
         .frame(width: 14, height: 14)
 
-      Text(verbatim: member.name)
+      ProviderFaceDot(provider: member.agent ?? member.model ?? member.name)
+
+      Text(verbatim: displayName)
         .font(AssistantType.name)
         .foregroundStyle(p.ink)
         .lineLimit(1)
 
-      if let model = member.model ?? member.agent, !model.isEmpty {
-        Text(verbatim: model)
-          .font(AssistantType.meta)
-          .foregroundStyle(p.faint)
+      if !brief.isEmpty {
+        Text(verbatim: brief)
+          .font(AssistantType.body)
+          .foregroundStyle(p.secondary)
           .lineLimit(1)
           .truncationMode(.tail)
       }
-
-      Text(verbatim: Self.statusWord(member.state))
-        .font(AssistantType.meta)
-        .foregroundStyle(p.accent)
-        .affectShimmer(active: member.state == .working)
-        .lineLimit(1)
-
-      Spacer(minLength: 6)
-
-      elapsedText(for: member)
     }
-    .frame(height: 32)
+    .frame(height: 24, alignment: .leading)
   }
 
   @ViewBuilder
   private func stateGlyph(_ state: SwarmMemberState) -> some View {
     switch state {
     case .working:
-      SpinningRing(color: p.accent, reduceMotion: reduceMotion)
+      SpinningRing(color: p.secondary, reduceMotion: reduceMotion)
     case .waiting:
       Circle()
-        .strokeBorder(p.faint, lineWidth: 1.5)
-        .frame(width: 8, height: 8)
+        .strokeBorder(p.faint, lineWidth: 1.4)
+        .frame(width: 9, height: 9)
     case .stalled, .retrying:
       Circle()
         .fill(p.warning)
-        .frame(width: 8, height: 8)
+        .frame(width: 7, height: 7)
     case .done:
       InterfaceIcon(systemName: "checkmark", size: 9)
         .foregroundStyle(p.success)
@@ -148,59 +159,6 @@ struct SwarmChatCard: View {
       InterfaceIcon(systemName: "xmark", size: 9)
         .foregroundStyle(p.danger)
     }
-  }
-
-  @ViewBuilder
-  private func elapsedText(for member: SwarmBoard.Member) -> some View {
-    if let startedAt = member.startedAt {
-      TimelineView(.periodic(from: startedAt, by: 1.0)) { context in
-        let end = member.endedAt ?? (member.state.settled ? member.lastActivityAt : context.date)
-        let seconds = max(0, end.timeIntervalSince(startedAt))
-        Text(verbatim: Self.formatDuration(seconds))
-          .font(AssistantType.figures)
-          .monospacedDigit()
-          .foregroundStyle(p.secondary)
-          .lineLimit(1)
-      }
-    } else {
-      Text(verbatim: "0s")
-        .font(AssistantType.figures)
-        .monospacedDigit()
-        .foregroundStyle(p.faint)
-        .lineLimit(1)
-    }
-  }
-
-  // MARK: - Settled
-
-  private func settledView(board: SwarmBoard?, workers: [SwarmBoard.Member]) -> some View {
-    let doneCount = workers.filter { $0.state == .done }.count
-    let totalCount = workers.count
-    let elapsed = Self.totalElapsed(board: board, workers: workers)
-    let summary: String = {
-      if totalCount == 0, let fallback = fallbackLine, !fallback.isEmpty {
-        return "✓ \(fallback) · View board ›"
-      }
-      let noun = doneCount == 1 ? "bot" : "bots"
-      return "✓ Swarm · \(doneCount) \(noun) done · \(Self.formatDuration(elapsed)) · View board ›"
-    }()
-
-    return Button(action: openBoard) {
-      HStack(spacing: 6) {
-        Text(verbatim: summary)
-          .font(AssistantType.meta)
-          .foregroundStyle(p.secondary)
-          .lineLimit(1)
-          .truncationMode(.tail)
-      }
-      .padding(.vertical, 6)
-      .padding(.horizontal, 12)
-      .background(p.track, in: Capsule())
-      .contentShape(Capsule())
-    }
-    .buttonStyle(AssistantPressStyle())
-    .accessibilityLabel(summary)
-    .accessibilityHint("Opens the swarm board")
   }
 
   // MARK: - Helpers
@@ -211,6 +169,23 @@ struct SwarmChatCard: View {
     } else {
       boards.open = link
     }
+  }
+
+  private static func displayName(for member: SwarmBoard.Member) -> String {
+    if let agent = member.agent, !agent.isEmpty {
+      // Collapse "Claude Code" -> "Claude" for crisp inline team rows.
+      if agent.lowercased().hasPrefix("claude") { return "Claude" }
+      return agent
+    }
+    return member.name
+  }
+
+  private static func briefLine(for member: SwarmBoard.Member) -> String {
+    let raw = (member.task ?? member.reason ?? "")
+      .replacingOccurrences(of: "\n", with: " ")
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    if !raw.isEmpty { return raw }
+    return member.model ?? ""
   }
 
   private static func orderedWorkers(_ board: SwarmBoard?) -> [SwarmBoard.Member] {
@@ -227,15 +202,8 @@ struct SwarmChatCard: View {
     return workers.allSatisfy(\.state.settled)
   }
 
-  private static func statusWord(_ state: SwarmMemberState) -> String {
-    switch state {
-    case .working: return "working"
-    case .waiting: return "waiting"
-    case .stalled: return "stalled"
-    case .retrying: return "retrying"
-    case .done: return "done"
-    case .stopped: return "stopped"
-    }
+  private static func earliestStart(board: SwarmBoard?, workers: [SwarmBoard.Member]) -> Date {
+    workers.compactMap(\.startedAt).min() ?? board?.posts.first?.createdAt ?? Date()
   }
 
   private static func totalElapsed(board: SwarmBoard?, workers: [SwarmBoard.Member]) -> TimeInterval {
@@ -262,16 +230,62 @@ struct SwarmChatCard: View {
   }
 }
 
-private extension View {
-  @ViewBuilder
-  func morphTransition(reduceMotion: Bool) -> some View {
-    if reduceMotion {
-      transition(.opacity)
-    } else if #available(macOS 15.0, *) {
-      transition(.blurReplace)
-    } else {
-      transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+/// Colored circular two-eye provider avatar badge (Claude terracotta, Codex charcoal, Gemini blue,
+/// Pi sage, Grok slate, OpenCode indigo).
+private struct ProviderFaceDot: View {
+  let provider: String
+
+  private var fillColor: Color {
+    let lower = provider.lowercased()
+    if lower.contains("claude") { return Color(red: 0.72, green: 0.29, blue: 0.08) }
+    if lower.contains("codex") || lower.contains("openai") || lower.contains("gpt") {
+      return Color(red: 0.12, green: 0.12, blue: 0.13)
     }
+    if lower.contains("gemini") { return Color(red: 0.18, green: 0.45, blue: 0.78) }
+    if lower.contains("pi") { return Color(red: 0.55, green: 0.71, blue: 0.67) }
+    if lower.contains("grok") { return Color(red: 0.24, green: 0.24, blue: 0.27) }
+    if lower.contains("opencode") { return Color(red: 0.42, green: 0.36, blue: 0.82) }
+    if lower.contains("cursor") { return Color(red: 0.16, green: 0.44, blue: 0.60) }
+    return Color(red: 0.32, green: 0.48, blue: 0.88)
+  }
+
+  var body: some View {
+    ZStack {
+      Circle().fill(fillColor)
+      HStack(spacing: 2.5) {
+        Circle().fill(Color.white.opacity(0.95)).frame(width: 2.2, height: 2.2)
+        Circle().fill(Color.white.opacity(0.95)).frame(width: 2.2, height: 2.2)
+      }
+    }
+    .frame(width: 15, height: 15)
+    .accessibilityHidden(true)
+  }
+}
+
+/// Signature 3x3 blue dot grid animated while the team works.
+private struct SwarmDotGrid: View {
+  let moving: Bool
+  @Environment(\.palette) private var p
+  @Environment(\.reducesMotion) private var reduce
+
+  var body: some View {
+    TimelineView(.animation(minimumInterval: 0.15, paused: !moving || reduce)) { moment in
+      let beat = Int(moment.date.timeIntervalSinceReferenceDate / 0.15)
+      VStack(spacing: 1.8) {
+        ForEach(0..<3, id: \.self) { row in
+          HStack(spacing: 1.8) {
+            ForEach(0..<3, id: \.self) { col in
+              let lit = !moving || reduce || (beat + row * 2 + col) % 5 < 2
+              RoundedRectangle(cornerRadius: 0.8)
+                .fill(p.accent)
+                .opacity(lit ? 1 : 0.32)
+                .frame(width: 2.8, height: 2.8)
+            }
+          }
+        }
+      }
+    }
+    .accessibilityHidden(true)
   }
 }
 
@@ -283,15 +297,15 @@ private struct SpinningRing: View {
     if reduceMotion {
       Circle()
         .trim(from: 0, to: 0.72)
-        .stroke(color, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-        .frame(width: 11, height: 11)
+        .stroke(color, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+        .frame(width: 10.5, height: 10.5)
     } else {
       TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { timeline in
         let angle = Angle.degrees(timeline.date.timeIntervalSinceReferenceDate.truncatingRemainder(dividingBy: 0.9) / 0.9 * 360.0)
         Circle()
           .trim(from: 0, to: 0.72)
-          .stroke(color, style: StrokeStyle(lineWidth: 1.6, lineCap: .round))
-          .frame(width: 11, height: 11)
+          .stroke(color, style: StrokeStyle(lineWidth: 1.4, lineCap: .round))
+          .frame(width: 10.5, height: 10.5)
           .rotationEffect(angle)
       }
     }

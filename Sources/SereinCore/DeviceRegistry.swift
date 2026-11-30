@@ -91,6 +91,7 @@ public final class DeviceRegistry {
   public func migrate(
     legacyPlaces: [String: ComputerPlace],
     sshDestinations: [String: String] = [:],
+    sshPorts: [String: Int] = [:],
     namesByAssistantID: [String: String] = [:]
   ) -> [Device] {
     var migrated: Set<String> = Set(snapshot.migratedAssistantIDs)
@@ -105,7 +106,8 @@ public final class DeviceRegistry {
         name: displayName,
         place: place,
         assistantID: assistantID,
-        sshDestination: sshDestinations[assistantID]
+        sshDestination: sshDestinations[assistantID],
+        sshPort: sshPorts[assistantID]
       )
       upsert(device)
       migrated.insert(assistantID)
@@ -117,11 +119,15 @@ public final class DeviceRegistry {
   }
 
   /// Reads legacy `computers/state.json` (and falls back to `computers/settings.json`) from
-  /// `Library` root and migrates any unmigrated `places` entries.
+  /// `Library` root and migrates any unmigrated `places` entries along with their saved SSH targets.
   @discardableResult
   public func migrateFromDiskIfNeeded(root: URL) -> [Device] {
+    struct LegacyOwn: Decodable {
+      var target: SSHTarget
+    }
     struct LegacySettings: Decodable {
       var places: [String: ComputerPlace]?
+      var own: [String: LegacyOwn]?
     }
     let candidates = [
       root.appendingPathComponent("computers/state.json"),
@@ -132,7 +138,9 @@ public final class DeviceRegistry {
         let decoded = try? JSONDecoder().decode(LegacySettings.self, from: data),
         let places = decoded.places, !places.isEmpty
       else { continue }
-      return migrate(legacyPlaces: places)
+      let sshDestinations = (decoded.own ?? [:]).mapValues { $0.target.destination }
+      let sshPorts = (decoded.own ?? [:]).compactMapValues { $0.target.port }
+      return migrate(legacyPlaces: places, sshDestinations: sshDestinations, sshPorts: sshPorts)
     }
     return []
   }
@@ -166,7 +174,8 @@ public final class DeviceRegistry {
     name: String,
     place: ComputerPlace,
     assistantID: String?,
-    sshDestination: String?
+    sshDestination: String?,
+    sshPort: Int? = nil
   ) -> Device {
     let transport: DeviceTransportKind
     let target: DeviceTarget
@@ -187,12 +196,12 @@ public final class DeviceRegistry {
       caps = [.shell, .desktop, .browser, .checkpoint]
     case .ownDesktop:
       transport = .shell
-      target = .shell(destination: sshDestination ?? "", port: nil, hostAlias: nil)
+      target = .shell(destination: sshDestination ?? "", port: sshPort, hostAlias: nil)
       providerID = "ssh-docker"
       caps = [.shell, .desktop, .browser, .checkpoint]
     case .ownMachine:
       transport = .shell
-      target = .shell(destination: sshDestination ?? "", port: nil, hostAlias: nil)
+      target = .shell(destination: sshDestination ?? "", port: sshPort, hostAlias: nil)
       providerID = "ssh"
       caps = [.shell]
     }

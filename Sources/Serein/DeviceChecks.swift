@@ -351,21 +351,27 @@ enum DeviceChecks {
       "AgentStep mac_script labels name the target app without 'Proposed'"
     )
 
-    // 11. Legacy computers/state.json migration check
+    // 11. Legacy computers/state.json migration check (including saved OwnSettings SSH targets)
     let legacyRoot = tempRoot.appendingPathComponent("legacy-state-check", isDirectory: true)
     let legacyComputersDir = legacyRoot.appendingPathComponent("computers", isDirectory: true)
     try FileManager.default.createDirectory(at: legacyComputersDir, withIntermediateDirectories: true)
-    let stateJSON = #"{"places":{"assistant-prod":"e2b","assistant-ssh":"ownMachine"}}"#
+    let stateJSON = #"{"places":{"assistant-prod":"e2b","assistant-ssh":"ownMachine"},"own":{"assistant-ssh":{"target":"ubuntu@10.0.0.9:2222","access":"act"}}}"#
     try Data(stateJSON.utf8).write(to: legacyComputersDir.appendingPathComponent("state.json"))
     let stateReg = DeviceRegistry()
     let migratedFromState = stateReg.migrateFromDiskIfNeeded(root: legacyRoot)
     let expectedE2B = DeviceRegistry.migratedDeviceID(assistantID: "assistant-prod", place: .e2b)
     let expectedSSH = DeviceRegistry.migratedDeviceID(assistantID: "assistant-ssh", place: .ownMachine)
+    let migratedSSH = stateReg.devices.first(where: { $0.id == expectedSSH })
+    var migratedSSHTargetOK = false
+    if let dev = migratedSSH, let parsed = try? ShellTransport.shared.sshTarget(for: dev) {
+      migratedSSHTargetOK = (parsed.destination == "ubuntu@10.0.0.9" && parsed.port == 2222)
+    }
     try check(
       migratedFromState.count == 2
         && stateReg.devices.contains(where: { $0.id == expectedE2B && $0.transport == .restSpec })
-        && stateReg.devices.contains(where: { $0.id == expectedSSH && $0.transport == .shell }),
-      "DeviceRegistry.migrateFromDiskIfNeeded reads real legacy computers/state.json"
+        && migratedSSH?.transport == .shell
+        && migratedSSHTargetOK,
+      "DeviceRegistry.migrateFromDiskIfNeeded reads real legacy computers/state.json including SSH targets"
     )
 
     // 12. PR #23 round-3 regressions: ssh-container isolation wrapper, capability approval effect, secret ID dedup

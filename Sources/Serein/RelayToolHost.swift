@@ -1940,6 +1940,40 @@ import SereinCore
     let recentFiles = (a["recent_files"] as? [String]) ?? []
     let carriedPatch = a["carried_patch"] as? String
 
+    let wantsRemoteApply = (cwd != nil || carriedPatch != nil) && target.transport != .local
+    if wantsRemoteApply {
+      // Modifying a remote workspace via cwd/patch is remote execution: enforce computer access first.
+      try requireShellCapabilityAccess()
+      if target.transport == .shell && target.providerID != "ssh-container" {
+        let turnStanding = standing(present: frame.admission != .unattended)
+        let decision = ApprovalDoor.answer(
+          .init(.effect(.change), turnStanding),
+          facts: .init(
+            secureField: false, botCheck: false, pays: .no, covered: false, path: nil,
+            hostKeyChanged: nil, runsAnything: true, ref: ""
+          )
+        )
+        if try decision.decision() != .auto {
+          let details = [cwd.map { "cwd: \($0)" }, carriedPatch.map { "patch (\($0.count) chars)" }]
+            .compactMap { $0 }.joined(separator: "\n")
+          let human = await relay.confirmAnswer(
+            "Apply workspace context on \(target.name)?",
+            "This runs shell commands directly on \(target.name).",
+            button: "Apply",
+            decline: "Skip",
+            thread: frame.thread,
+            more: details,
+            moreName: "the context",
+            moreOpen: true,
+            effect: .change
+          )
+          guard human == .yes else {
+            throw SereinError.invalid(human == .no ? ActionAdmission.declined : ActionAdmission.needsPerson)
+          }
+        }
+      }
+    }
+
     let capsule = host.setActiveDevice(
       target.id,
       for: frame.thread,
@@ -1949,7 +1983,7 @@ import SereinCore
       recentFiles: recentFiles,
       carriedPatch: carriedPatch
     )
-    if let capsule, (cwd != nil || carriedPatch != nil), target.transport != .local {
+    if let capsule, wantsRemoteApply {
       try? await host.applyContextCapsule(capsule)
     }
 

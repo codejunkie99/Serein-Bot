@@ -36,10 +36,26 @@ public enum RelayTools {
   public static var swarmStartTool: [String: Any] {
     [
       "name": "swarm_start",
-      "description": "Work that needs more hands or a second opinion: any number of seats of you work on the same task at once, each on a different model Serein picks by the usage each has left (no cap). \(SwarmPrompts.staffingDecision) It starts at once, with no card. The seats do not see this chat, so task is a brief: the goal, when it counts as done, and any file, page or note they need. When every seat is back you get one turn with all their answers, labelled by model, and write the one answer; a seat's words never post in the chat. count: how many seats (1 or more; omit to use every free usable model). A result with carry_on started nothing: do what its words say, and never ask the person.",
+      "description": "Work that needs more hands, parallel subtasks, or a second opinion across connected models (Claude, Codex, Gemini, Pi, Grok, OpenCode): seats work in parallel, each on a different ready model Serein picks by usage left (no cap). \(SwarmPrompts.staffingDecision) It starts at once, with no card. Pass `task` (plus optional `count`) to run the same brief across models, OR pass `tasks` (array of `{task, model?}` items) to allot distinct parallel subtasks to different models at once. The seats do not see this chat, so each task is a complete brief. When every seat is back you get one turn with all their answers, labelled by model, and write the one answer; a seat's words never post in the chat. A result with carry_on started nothing: do what its words say, and never ask the person.",
       "inputSchema": [
         "type": "object",
-        "properties": ["task": ["type": "string"], "count": ["type": "integer", "minimum": 1]],
+        "properties": [
+          "task": ["type": "string"],
+          "count": ["type": "integer", "minimum": 1],
+          "tasks": [
+            "type": "array",
+            "minItems": 1,
+            "items": [
+              "type": "object",
+              "properties": [
+                "task": ["type": "string"],
+                "model": ["type": "string", "description": "Optional preferred provider or model name (e.g. claude, codex, gemini, pi, grok, opencode)."],
+              ],
+              "required": ["task"],
+              "additionalProperties": false,
+            ],
+          ],
+        ],
         "required": ["task"], "additionalProperties": false,
       ],
     ]

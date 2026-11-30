@@ -1559,6 +1559,41 @@ import SereinCore
         if let detach = a["detach"] as? Bool, detach {
           throw SereinError.invalid("\(selected.name) does not support detached background jobs via computer_run. Run commands directly or use device_exec.")
         }
+        // Direct SSH execution ("Control directly") touches the person's remote host OS directly:
+        // enforce unattended-access restrictions and ApprovalDoor standing before executing.
+        if selected.transport == .shell && selected.providerID != "ssh-container" {
+          if browser.isUnattended(task: id), !browser.allowsAll(task: id) {
+            throw SereinError.invalid("Direct SSH commands on \(selected.name) require someone present unless Allow all is enabled.")
+          }
+          let standing = browser.standing(task: id, else: RelayOrchestrator.shared?.standing ?? .noChat(present: true))
+          let answer = ApprovalDoor.answer(
+            .init(.effect(.change), standing),
+            facts: .init(
+              secureField: false, botCheck: false, pays: .no, covered: false, path: nil,
+              hostKeyChanged: nil, runsAnything: true, ref: ""
+            )
+          )
+          if try answer.decision() != .auto {
+            guard let relay = RelayOrchestrator.shared else {
+              throw SereinError.invalid(ActionAdmission.needsPerson)
+            }
+            let human = await relay.confirmAnswer(
+              "Run command on \(selected.name)?",
+              "This runs directly on \(selected.name).",
+              button: "Run",
+              decline: "Don't run",
+              thread: threadID,
+              more: command,
+              moreName: "the command",
+              moreOpen: true,
+              effect: .change
+            )
+            relay.note("Command on \(selected.name)", human == .yes ? .allowed : .declined)
+            guard human == .yes else {
+              throw SereinError.invalid(human == .no ? ActionAdmission.declined : ActionAdmission.needsPerson)
+            }
+          }
+        }
         let result = try await DeviceHost.shared.exec(device: selected, command: command)
         let combined = result.stderr.isEmpty ? result.stdout : (result.stdout.isEmpty ? result.stderr : result.stdout + "\n" + result.stderr)
         let fenced = PageFence.fence(UntrustedText.escape(UntrustedText.capped(AgentPrivacy.redact(combined))))
