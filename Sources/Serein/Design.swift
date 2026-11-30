@@ -682,7 +682,7 @@ enum AssistantMarkMotion: Equatable {
     case .replying, .working: self = .working
     case .needsYou: self = .needsYou
     case .unread: self = .unread
-    case .notConnected, .offline, .ready, .paused: self = .still
+    case .checking, .notConnected, .offline, .ready, .paused: self = .still
     }
   }
 }

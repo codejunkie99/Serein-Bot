@@ -472,7 +472,7 @@ public enum AssistantSections {
     switch status {
     case .needsYou: return .needsYou
     case .replying, .working: return .working
-    case .notConnected, .offline, .ready, .unread, .paused: return .quiet
+    case .checking, .notConnected, .offline, .ready, .unread, .paused: return .quiet
     }
   }
 

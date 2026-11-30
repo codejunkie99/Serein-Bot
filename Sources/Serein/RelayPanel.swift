@@ -2722,9 +2722,9 @@ struct RelayPanelView: View {
     }.padding(12).background(p.card, in: RoundedRectangle(cornerRadius: UIStyle.panelRadius))
   }
 
-  /// No AI app is ready: Serein has nothing to think with yet.
+  /// No AI app is ready: Serein has nothing to think with yet (never true while startup probe runs).
   private var needsAgent: Bool {
-    !SereinSurface.connected(agent)
+    SereinSurface.readiness(agent) == .disconnected
   }
   private func reminderCard(_ reminder: RelayReminder) -> some View {
     HStack(spacing: 8) {
@@ -4037,7 +4037,7 @@ struct RelaySummonBar: View {
   private var crowded: Bool { controller.inWindowPrivate == true && status != nil }
   /// No AI app and offline show as a chip before the field, which stays while you type.
   private var status: (words: String, icon: String, help: String)? {
-    if !SereinSurface.connected(agent) {
+    if SereinSurface.readiness(agent) == .disconnected {
       return ("Not connected", "bolt.horizontal", "\(relay.team.activeName) has no AI app to think with yet. What you write waits until you connect one.")
     }
     if !SereinSurface.online(network.online) {
@@ -4050,7 +4050,11 @@ struct RelaySummonBar: View {
   private var placeholder: String {
     // Beside two chips (a private window that is not connected or offline) the words are short,
     // so they fit whole.
-    if !SereinSurface.connected(agent) { return crowded ? "Connect an AI app first" : "Connect an AI app to ask \(relay.team.activeName)" }
+    switch SereinSurface.readiness(agent) {
+    case .checking: return "Checking AI apps…"
+    case .disconnected: return crowded ? "Connect an AI app first" : "Connect an AI app to ask \(relay.team.activeName)"
+    case .connected: break
+    }
     if !SereinSurface.online(network.online) { return crowded ? "Sends when you are back" : "What you write sends when you are back" }
     if relay.working { return "\(relay.team.activeName) is working. Add or change something…" }
     return "Ask \(relay.team.activeName) anything"

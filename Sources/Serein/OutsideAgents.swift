@@ -159,8 +159,11 @@ import SwiftUI
       guard let text = (request["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
         text.count <= 4000
       else { return ["error": "Give Serein a request (under 4000 characters)."] }
-      // Serein holds the user's own messages while it has no AI app or the Mac is offline; a
-      // paired app is told at once instead of waiting on an answer that cannot come.
+      // Serein holds the user's own messages while it has no AI app or the Mac is offline;
+      // if startup CLI probing is still in flight, wait for it before answering.
+      if SereinSurface.checking(relay.agent) {
+        await HarnessRegistry.shared.waitForStartupProbe()
+      }
       if let reason = HeldMessage.reason(connected: SereinSurface.connected(relay.agent), online: relay.networkOnline()) {
         return ["error": reason == .noAI
           ? "Serein has no AI app connected yet. The user can connect one in Serein."

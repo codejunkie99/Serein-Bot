@@ -33,6 +33,7 @@ public enum SereinChat {
 
 /// What Serein is doing, in one word for its row, band tab and header (§2.1, §2.4).
 public enum SereinStatus: Equatable, Sendable {
+  case checking
   case notConnected
   case offline
   case ready
@@ -48,10 +49,10 @@ public enum SereinStatus: Equatable, Sendable {
   /// The most pressing state wins: Needs you › Not connected › Offline › Paused › Replying ›
   /// Working › Unread › Ready.
   public static func current(
-    needsYou: Bool, connected: Bool, online: Bool, paused: Bool, replying: Bool, working: Int, unread: Bool
+    needsYou: Bool, connected: Bool, checking: Bool = false, online: Bool, paused: Bool, replying: Bool, working: Int, unread: Bool
   ) -> SereinStatus {
     if needsYou { return .needsYou }
-    if !connected { return .notConnected }
+    if !connected { return checking ? .checking : .notConnected }
     if !online { return .offline }
     if paused { return .paused }
     if replying { return .replying }
@@ -63,6 +64,7 @@ public enum SereinStatus: Equatable, Sendable {
   /// The header's words. An unread reply reads Ready there: the header is where it is read.
   public var words: String {
     switch self {
+    case .checking: return "Checking…"
     case .notConnected: return "Not connected"
     case .offline: return "Offline"
     case .ready, .unread: return "Ready"
@@ -75,6 +77,7 @@ public enum SereinStatus: Equatable, Sendable {
   /// The row's trailing words, or nil when a spinner, a dot or nothing says it.
   public var rowWords: String? {
     switch self {
+    case .checking: return nil
     case .notConnected: return "Connect"
     case .offline: return "Offline"
     case .ready, .replying, .unread: return nil
@@ -93,7 +96,7 @@ public enum SereinStatus: Equatable, Sendable {
   /// The mini spinner shows (it is the only moving part).
   public var spins: Bool {
     switch self {
-    case .replying, .working: return true
+    case .checking, .replying, .working: return true
     default: return false
     }
   }
