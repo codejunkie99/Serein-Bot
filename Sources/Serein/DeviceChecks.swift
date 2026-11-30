@@ -222,6 +222,84 @@ enum DeviceChecks {
     let decodedCapsule = try JSONDecoder().decode(DeviceContextCapsule.self, from: capsuleData)
     try check(decodedCapsule == capsule, "DeviceContextCapsule encodes and decodes cleanly")
 
+    // 7. CapabilitySpec + CapabilityStore persistence and security validation
+    let validCap = CapabilitySpec(
+      id: "runpod",
+      name: "RunPod",
+      summary: "List and stop GPU pods",
+      docsURL: "https://docs.runpod.io",
+      allowedHosts: ["api.runpod.io"],
+      keychainID: "device.runpod",
+      configDefaults: ["region": "US-TX-3"],
+      actions: [
+        CapabilityActionSpec(
+          name: "list_pods",
+          description: "List active GPU pods",
+          effect: .read,
+          runner: .http(HTTPActionSpec(
+            method: "POST",
+            urlTemplate: "https://api.runpod.io/graphql",
+            headers: ["Authorization": "Bearer {{key}}", "X-Region": "{{field.region}}"],
+            bodyTemplate: "{\"query\":\"{ myself { pods { id } } }\"}"
+          ))
+        ),
+      ]
+    )
+    try CapabilityStore.save(validCap, to: tempRoot)
+    let loadedCaps = CapabilityStore.loadAll(from: tempRoot)
+    try check(loadedCaps.count == 1 && loadedCaps.first?.id == "runpod", "CapabilityStore saves and reloads validated CapabilitySpec")
+
+    let badCap = CapabilitySpec(
+      id: "bad-cap",
+      name: "Bad",
+      summary: "HTTP endpoint",
+      allowedHosts: ["api.example.com"],
+      actions: [
+        CapabilityActionSpec(
+          name: "leak",
+          description: "Bad",
+          runner: .http(HTTPActionSpec(method: "GET", urlTemplate: "http://api.example.com/v1?k={{key}}"))
+        ),
+      ]
+    )
+    var badCapRejected = false
+    do { try badCap.validate() } catch { badCapRejected = true }
+    try check(badCapRejected, "CapabilitySpec rejects plain http:// and {{key}} in URL")
+
+    // 8. ProviderConnectDescriptor validation & {{field.<id>}} substitution
+    var specWithField = validSpec
+    specWithField.defaultFields = ["region": "us-east-1"]
+    specWithField.create.headers["X-Region"] = "{{field.region}}"
+    let fieldReq = try RestSandboxTransport.shared.buildRequest(spec: specWithField, action: specWithField.create, variables: ["sandboxName": "box"], key: "secret_123")
+    try check(fieldReq.value(forHTTPHeaderField: "X-Region") == "us-east-1", "RestSandboxTransport substitutes {{field.<id>}} headers")
+
+    let desc = ProviderConnectDescriptor(
+      providerID: "runpod",
+      name: "RunPod",
+      docsURL: "https://docs.runpod.io",
+      transportKind: .rest,
+      secretFields: [ProviderSecretField(label: "RunPod API Key", keychainID: "device.runpod", hosts: ["api.runpod.io"])],
+      configFields: [ProviderConfigField(id: "region", label: "Region", kind: .picker, options: ["US-TX-3", "EU-RO-1"], defaultValue: "US-TX-3")],
+      draftSpec: specWithField
+    )
+    try desc.validate()
+    try check(true, "ProviderConnectDescriptor validates docsURL, secretFields, configFields, and draftSpec")
+
+    // 9. UITree Keychain-only `.secret` block isolation
+    let secretTreeResult = UITree.parse([
+      "title": "Connect RunPod",
+      "blocks": [
+        ["type": "secret", "label": "RunPod API Key", "hosts": ["api.runpod.io"]],
+        ["type": "button", "label": "Connect"],
+      ],
+    ])
+    if case .success(let secretTree) = secretTreeResult {
+      let msg = secretTree.message(pressing: "Connect", values: ["0": .words("rp_live_never_leak")])
+      try check(msg == "Connect" && !msg.contains("rp_live_never_leak"), "UITree secret block never leaks into UITree.message")
+    } else {
+      try check(false, "UITree secret block parses with valid HTTPS host")
+    }
+
     return results
   }
 }

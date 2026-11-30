@@ -72,8 +72,18 @@ final class RestSandboxTransport {
       throw SereinError.invalid("Missing Keychain secret for '\(spec.keychainID)'.")
     }
 
-    var renderedURL = action.urlTemplate
+    var mergedVariables: [String: String] = [:]
+    if let defaults = spec.defaultFields {
+      for (k, v) in defaults {
+        mergedVariables["field.\(k)"] = v
+      }
+    }
     for (k, v) in variables {
+      mergedVariables[k] = v
+    }
+
+    var renderedURL = action.urlTemplate
+    for (k, v) in mergedVariables {
       let encoded = v.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? v
       renderedURL = renderedURL.replacingOccurrences(of: "{{\(k)}}", with: encoded)
     }
@@ -96,7 +106,7 @@ final class RestSandboxTransport {
 
     for (headerName, templateValue) in action.headers {
       var val = templateValue
-      for (k, v) in variables {
+      for (k, v) in mergedVariables {
         val = val.replacingOccurrences(of: "{{\(k)}}", with: v)
       }
       val = val.replacingOccurrences(of: "{{key}}", with: key)
@@ -105,7 +115,7 @@ final class RestSandboxTransport {
 
     if let bodyTemplate = action.bodyTemplate {
       var body = bodyTemplate
-      for (k, v) in variables {
+      for (k, v) in mergedVariables {
         body = body.replacingOccurrences(of: "{{\(k)}}", with: Self.jsonEscaped(v))
       }
       body = body.replacingOccurrences(of: "{{key}}", with: Self.jsonEscaped(key))

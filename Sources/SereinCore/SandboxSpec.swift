@@ -91,6 +91,8 @@ public struct SandboxSpec: Codable, Identifiable, Equatable, Hashable, Sendable 
   public var caps: Set<DeviceCap>?
   public var docsURL: String?
   public var notes: String?
+  public var configFields: [ProviderConfigField]?
+  public var defaultFields: [String: String]?
 
   public init(
     id: String,
@@ -104,7 +106,9 @@ public struct SandboxSpec: Codable, Identifiable, Equatable, Hashable, Sendable 
     sshHostTemplate: String? = nil,
     caps: Set<DeviceCap>? = nil,
     docsURL: String? = nil,
-    notes: String? = nil
+    notes: String? = nil,
+    configFields: [ProviderConfigField]? = nil,
+    defaultFields: [String: String]? = nil
   ) {
     self.id = id
     self.name = name
@@ -118,6 +122,8 @@ public struct SandboxSpec: Codable, Identifiable, Equatable, Hashable, Sendable 
     self.caps = caps
     self.docsURL = docsURL
     self.notes = notes
+    self.configFields = configFields
+    self.defaultFields = defaultFields
   }
 
   /// Validates HTTPS pinning via `ProviderAddress`, host allowlisting, plaintext secret
@@ -230,6 +236,10 @@ public struct SandboxSpec: Codable, Identifiable, Equatable, Hashable, Sendable 
     ].contains(lower)
   }
 
+  public static func containsPlaintextSecret(_ value: String) -> Bool {
+    looksLikePlaintextSecret(value)
+  }
+
   private static func looksLikePlaintextSecret(_ value: String) -> Bool {
     let stripped = replacePlaceholders(value, with: "")
     let prefixes = [
@@ -254,7 +264,7 @@ public struct SandboxSpec: Codable, Identifiable, Equatable, Hashable, Sendable 
         let token = String(text[nameStart..<close.lowerBound])
         guard !token.isEmpty,
           token.unicodeScalars.allSatisfy({
-            CharacterSet.alphanumerics.contains($0) || $0 == "_"
+            CharacterSet.alphanumerics.contains($0) || $0 == "_" || $0 == "."
           })
         else {
           throw SandboxSpecValidationError.malformedTemplate(location: location)
@@ -269,7 +279,7 @@ public struct SandboxSpec: Codable, Identifiable, Equatable, Hashable, Sendable 
   }
 
   public static func replacePlaceholders(_ text: String, with replacement: String) -> String {
-    text.replacingOccurrences(of: "\\{\\{[A-Za-z0-9_]+\\}\\}", with: replacement, options: .regularExpression)
+    text.replacingOccurrences(of: "\\{\\{[A-Za-z0-9_.:-]+\\}\\}", with: replacement, options: .regularExpression)
   }
 }
 

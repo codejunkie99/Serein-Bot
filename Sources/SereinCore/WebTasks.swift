@@ -340,6 +340,8 @@ public struct AgentStep: Codable, Equatable, Identifiable {
     case "device_switch": return "Switched VM device"
     case "device_remove": return "Removed VM device"
     case "device_probe": return "Checked VM device"
+    case "capability_detect": return "Checked local access on this Mac"
+    case "capability_register": return "Saved a new capability"
     case "todo_propose": return "Proposed a to-do list"
     case "setup_offer": return "Offered a setting"
     case "research_start": return "Started research"
@@ -379,6 +381,9 @@ public struct AgentStep: Codable, Equatable, Identifiable {
     // A tool reached through tool_run reads as that tool (ToolGroups).
     case ToolGroups.runTool:
       guard let inner = arguments["name"] as? String, inner != ToolGroups.runTool else { return "Used a tool" }
+      if let parsed = CapabilitySpec.parseToolName(inner) {
+        return "Ran \(parsed.capabilityID).\(parsed.actionName)"
+      }
       return label(tool: inner, arguments: arguments["arguments"] as? [String: Any] ?? [:])
     // A tool this table does not know yet: never its raw name.
     default: return "Used a tool"

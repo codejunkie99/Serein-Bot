@@ -24,6 +24,7 @@ public enum RelayTools {
     "remember", "recall", "chats_search", "forget", "memory_share", "rule_save", "rule_undo", ChatSettings.tool, "instructions_propose", "reminder_create", "reminder_list", "reminder_update", "reminder_cancel", "notify",
     "goal_create", "goal_update",
     "assistant_op", "device_connect_card", "device_add", "device_switch", "device_remove", "device_provider_register", "device_probe",
+    "capability_register", "capability_detect",
     "skill_list", "skill_read", "harness_capabilities", "look_get", "look_set", "look_undo", "look_show",
     "watch_create", "watch_list", "watch_cancel",
     "ask_user", "current_page", "recipe_run", "recipe_update", "team_make", "todo_propose", "setup_offer",
@@ -324,8 +325,16 @@ public enum RelayTools {
         ["op": string, "assistant": string, "value": string, "mode": string, "carry_context": ["type": "boolean"]], ["op"]),
       tool(
         "device_connect_card",
-        "Show the inline in-chat VM connection card so the user can connect a cloud sandbox (Agent37, E2B, Daytona, Fly Sprites, exe.dev, Modal, Blaxel, etc.) with Keychain-only API key entry or connect an SSH / Tailscale VM.",
-        ["tab": ["type": "string", "enum": ["cloud", "ssh"]], "provider": string], []),
+        "Show the inline in-chat VM connection card so the user can connect a cloud sandbox (Agent37, E2B, Daytona, Fly Sprites, exe.dev, Modal, Blaxel, etc.) with Keychain-only API key entry or connect an SSH / Tailscale VM. For an unknown provider researched from docs, pass descriptor with providerID, name, docsURL, secretFields, configFields, and draftSpec.",
+        ["tab": ["type": "string", "enum": ["cloud", "ssh"]], "provider": string, "descriptor": ["type": "object"]], []),
+      tool(
+        "capability_detect",
+        "Check what credentials, local CLIs, SSH aliases, or Tailscale peers already exist on this Mac for a provider or service (never returns raw secrets). Call this before showing any credential card so Serein skips forms whenever the Mac already has access.",
+        ["provider": string, "hosts": ["type": "array", "items": string]], ["provider"]),
+      tool(
+        "capability_register",
+        "Register a validated declarative runtime capability pack (HTTP API with Keychain placeholders, shell command, or browser fallback) into Library/capabilities/ so it appears immediately in tools_more and tool_run without restarting. Optionally runs a probe action before saving.",
+        ["spec": ["type": "object"], "probe_action": string, "probe_arguments": ["type": "object"]], ["spec"]),
       tool(
         "device_provider_register",
         "Register a custom HTTPS REST SandboxSpec provider after passing mandatory device_probe. Never put plaintext secrets in spec; pass api_key separately so Serein stores it in Keychain.",

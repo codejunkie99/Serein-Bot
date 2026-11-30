@@ -392,6 +392,25 @@ extension AssistantCoreChecks {
         && problem([pick, field, button()])?.kind == .badValue && problem([chart, field, button()])?.kind == .badValue,
       "Words in a choice's options or a chart that ask for a secret refuse an input too")
 
+    // Keychain-only `secret` blocks: valid HTTPS hosts pass; HTTP/metadata/IP/missing hosts are refused;
+    // `.secret` never appears in `controls` or `UITree.message(...)`.
+    let validSecret: Block = ["type": "secret", "label": "RunPod API Key", "hosts": ["api.runpod.io"], "placeholder": "rp_live_..."]
+    if case .success(let secretTree) = UITree.parse(["blocks": [validSecret, button("Connect")] as [Block]]) {
+      let msg = secretTree.message(pressing: "Connect", values: ["0": .words("super_secret_should_never_leak")])
+      try check(
+        secretTree.controls.isEmpty && secretTree.secretBlocks.count == 1
+          && msg == "Connect" && !msg.contains("super_secret_should_never_leak"),
+        "A secret block never enters controls or UITree.message even if a value is passed at its path")
+    } else {
+      try check(false, "A valid Keychain secret block with pinned HTTPS hosts decodes")
+    }
+    try check(
+      problem([["type": "secret", "label": "Key", "hosts": ["http://api.example.com"]], button()])?.kind == .badValue
+        && problem([["type": "secret", "label": "Key", "hosts": ["169.254.169.254"]], button()])?.kind == .badValue
+        && problem([["type": "secret", "label": "Key", "hosts": []], button()])?.kind == .badValue
+        && problem([["type": "secret", "label": "Key", "hosts": ["api.example.com"]]])?.kind == .missing,
+      "A secret block refuses plain HTTP, metadata/IP hosts, empty hosts, and views without a button")
+
     // What a fresh session reads
     var drew = AgentMessage(role: "assistant", text: "Here it is.")
     drew.view = tree

@@ -78,6 +78,11 @@ import SereinCore
     }
     // Serein's own window (AppPlaceTools.swift): its map, showing a place, reading one, the Board.
     if AppPlaces.toolNames.contains(name) { return try await appTool(name, a) }
+    // Runtime capabilities registered in `Library/capabilities/*.json` (`cap:<slug>.<action>`).
+    if CapabilitySpec.parseToolName(name) != nil {
+      let host = ensureCapabilityHost()
+      return try await host.execute(toolName: name, arguments: a)
+    }
     switch name {
     case "setup_offer":
       guard SereinSetup.mayOffer(personStarted: frame.byPerson, unattended: frame.unattended) else {
@@ -110,12 +115,14 @@ import SereinCore
     case "memory_share": return try await shareMemory(a)
     case ChatSettings.tool: return try await changeSetting(a)
     case "assistant_op": return try await runAssistantOp(a)
-    case "device_connect_card": return openDeviceConnectCard(a)
+    case "device_connect_card": return try openDeviceConnectCard(a)
     case "device_add": return try await addDevice(a)
     case "device_switch": return try await switchDevice(a)
     case "device_remove": return try removeDevice(a)
     case "device_provider_register": return try await registerDeviceProvider(a)
     case "device_probe": return try await probeDevice(a)
+    case "capability_detect": return detectCapability(a)
+    case "capability_register": return try await registerCapability(a)
     case "instructions_propose": return try await proposeInstructions(a)
     // A plain reminder only shows in the user's own UI; a request for later (action) is gated in createReminder.
     case "reminder_create": return try await createReminder(a)
@@ -1484,9 +1491,15 @@ import SereinCore
     let root = browser.library.root
     if Self.attachedDeviceRoot != root {
       DeviceHost.shared.attach(library: browser.library, computerHost: ComputerHost.shared)
+      CapabilityHost.shared.attach(library: browser.library)
       Self.attachedDeviceRoot = root
     }
     return DeviceHost.shared
+  }
+
+  private func ensureCapabilityHost() -> CapabilityHost {
+    _ = ensureDeviceHost()
+    return CapabilityHost.shared
   }
 
   /// Wires `assistant_op` to `RelayOrchestrator.applyAssistantOp(_:assistantID:thread:)` using
@@ -1581,19 +1594,85 @@ import SereinCore
 
   /// Opens the inline in-chat `DeviceConnectCard` on `frame.thread` so the user can connect
   /// any cloud VM (with Keychain-only API key entry) or SSH/Tailscale VM right in chat.
-  private func openDeviceConnectCard(_ a: [String: Any]) -> [String: Any] {
+  private func openDeviceConnectCard(_ a: [String: Any]) throws -> [String: Any] {
     let rawTab = ((a["tab"] as? String) ?? "cloud").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
     let tab: DeviceConnectCenter.Tab = (rawTab == "ssh" || rawTab == "ownvm" || rawTab == "own_vm") ? .ownVM : .cloud
     let provider = ((a["provider"] as? String) ?? (a["provider_id"] as? String))?
       .trimmingCharacters(in: .whitespacesAndNewlines)
     let providerID = (provider?.isEmpty == false) ? provider : nil
-    DeviceConnectCenter.shared.open(in: frame.thread, tab: tab, providerID: providerID)
+    var decodedDescriptor: ProviderConnectDescriptor?
+    if let rawDesc = a["descriptor"] as? [String: Any] {
+      let data = try JSONSerialization.data(withJSONObject: rawDesc)
+      let desc = try JSONDecoder().decode(ProviderConnectDescriptor.self, from: data)
+      try desc.validate()
+      decodedDescriptor = desc
+    }
+    DeviceConnectCenter.shared.open(
+      in: frame.thread,
+      tab: tab,
+      providerID: providerID,
+      descriptor: decodedDescriptor
+    )
     return [
       "ok": true,
       "thread": frame.thread,
       "tab": tab == .cloud ? "cloud" : "ssh",
-      "provider": providerID as Any,
+      "provider": (decodedDescriptor?.providerID ?? providerID) as Any,
+      "dynamic_descriptor": decodedDescriptor != nil,
     ]
+  }
+
+  private func detectCapability(_ a: [String: Any]) -> [String: Any] {
+    let capHost = ensureCapabilityHost()
+    let provider = ((a["provider"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let hosts = (a["hosts"] as? [String]) ?? []
+    let found = capHost.detectLocal(providerSlug: provider, hosts: hosts)
+    let alreadyRegistered = capHost.capability(id: provider.lowercased()) != nil
+    return [
+      "provider": provider,
+      "already_registered": alreadyRegistered,
+      "has_keychain_secret": found.hasKeychainSecret,
+      "secret_placeholder": found.secretPlaceholder ?? "",
+      "has_local_cli": found.hasLocalCLI,
+      "cli_path": found.cliPath ?? "",
+      "ssh_host_aliases": found.sshHostAliases,
+      "tailscale_peers": found.tailscalePeers,
+    ]
+  }
+
+  private func registerCapability(_ a: [String: Any]) async throws -> [String: Any] {
+    guard frame.byPerson && !frame.readOutside else {
+      throw SereinError.invalid(RelayOrchestrator.settingPersonOnly)
+    }
+    let capHost = ensureCapabilityHost()
+    let specData: Data
+    if let specDict = a["spec"] as? [String: Any] {
+      specData = try JSONSerialization.data(withJSONObject: specDict)
+    } else if let specJSON = a["spec"] as? String {
+      specData = Data(specJSON.utf8)
+    } else {
+      throw SereinError.invalid("capability_register requires a spec object.")
+    }
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    let spec = try decoder.decode(CapabilitySpec.self, from: specData)
+    let probeAction = (a["probe_action"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+    let probeArgs = (a["probe_arguments"] as? [String: Any]) ?? [:]
+    let (saved, probeOut) = try await capHost.register(
+      spec,
+      apiKey: nil,
+      probeActionName: probeAction?.isEmpty == true ? nil : probeAction,
+      probeArguments: probeArgs
+    )
+    var response: [String: Any] = [
+      "ok": true,
+      "id": saved.id,
+      "group": "cap:\(saved.id)",
+      "tools": saved.actions.map { CapabilitySpec.toolName(capabilityID: saved.id, actionName: $0.name) },
+      "note": "Saved \(saved.name) to Library/capabilities/\(saved.id).json. Call it anytime via tools_more(group: \"cap:\(saved.id)\") and tool_run.",
+    ]
+    if let probeOut { response["probe"] = probeOut }
+    return response
   }
 
   /// Registers a custom `SandboxSpec` provider: accepts `api_key` separately straight to Keychain,

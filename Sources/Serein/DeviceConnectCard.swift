@@ -14,16 +14,24 @@ import SwiftUI
   @Published var openThreadID: String?
   @Published var tab: Tab = .cloud
   @Published var preselectedProviderID: String?
+  @Published var descriptor: ProviderConnectDescriptor?
 
-  func open(in threadID: String, tab: Tab = .cloud, providerID: String? = nil) {
+  func open(
+    in threadID: String,
+    tab: Tab = .cloud,
+    providerID: String? = nil,
+    descriptor: ProviderConnectDescriptor? = nil
+  ) {
     self.tab = tab
-    self.preselectedProviderID = providerID
+    self.preselectedProviderID = providerID ?? descriptor?.providerID
+    self.descriptor = descriptor
     self.openThreadID = threadID
   }
 
   func close() {
     openThreadID = nil
     preselectedProviderID = nil
+    descriptor = nil
   }
 }
 
@@ -57,6 +65,7 @@ struct DeviceConnectCard: View {
   @State private var selectedSpecID: String?
   @State private var apiKey = ""
   @State private var customName = ""
+  @State private var configValues: [String: String] = [:]
   @State private var sshInput = ""
   @State private var sshMode: SSHMode = .direct
   @State private var busy = false
@@ -115,7 +124,9 @@ struct DeviceConnectCard: View {
         .accessibilityLabel("Close VM connection card")
       }
 
-      if center.tab == .cloud {
+      if let descriptor = center.descriptor {
+        dynamicDescriptorView(descriptor)
+      } else if center.tab == .cloud {
         cloudTab
       } else {
         ownVMTab
@@ -152,10 +163,154 @@ struct DeviceConnectCard: View {
       if let preset = center.preselectedProviderID {
         selectedSpecID = preset
       }
+      if let desc = center.descriptor {
+        for field in desc.configFields {
+          if let def = field.defaultValue ?? field.options?.first {
+            configValues[field.id] = def
+          }
+        }
+      }
       Task { await deviceHost.refreshDiscovery() }
     }
     .onChange(of: center.preselectedProviderID) { _, next in
       if let next { selectedSpecID = next }
+    }
+  }
+
+  // MARK: - Dynamic Researched Provider Mode
+
+  @ViewBuilder
+  private func dynamicDescriptorView(_ descriptor: ProviderConnectDescriptor) -> some View {
+    let hosts = descriptor.draftSpec?.allowedHosts ?? descriptor.secretFields.flatMap(\.hosts)
+    let hasKey: Bool = {
+      if let spec = descriptor.draftSpec, RestSandboxTransport.shared.hasKey(for: spec) { return true }
+      return CapabilityHost.shared.detectLocal(providerSlug: descriptor.providerID, hosts: hosts).hasKeychainSecret
+    }()
+
+    VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 6) {
+        Text(descriptor.name)
+          .font(UIStyle.bodyStrong)
+          .foregroundStyle(p.ink)
+        if let docs = descriptor.docsURL, let host = URL(string: docs)?.host {
+          UIBadge(text: host, tone: .neutral)
+        }
+        if let firstHost = hosts.first {
+          UIBadge(text: "\(firstHost) only", tone: .success, dot: true)
+        }
+        Spacer()
+        Button("All providers") {
+          center.descriptor = nil
+        }
+        .buttonStyle(.plain)
+        .font(UIStyle.micro)
+        .foregroundStyle(p.secondary)
+      }
+
+      if !descriptor.secretFields.isEmpty || descriptor.draftSpec != nil {
+        let primarySecret = descriptor.secretFields.first
+        VStack(alignment: .leading, spacing: 4) {
+          HStack {
+            Text(primarySecret?.label ?? "\(descriptor.name) API Key")
+              .font(UIStyle.meta)
+              .foregroundStyle(p.secondary)
+            Spacer()
+            Text(hasKey ? "Saved in Keychain" : "Keychain only · never sent to model")
+              .font(UIStyle.micro)
+              .foregroundStyle(hasKey ? p.success : p.secondary)
+          }
+          SecureField(
+            hasKey ? "Key saved in Keychain (leave blank to reuse)" : (primarySecret?.placeholder ?? "Paste API key"),
+            text: $apiKey
+          )
+          .textFieldStyle(.serein)
+        }
+      }
+
+      ForEach(descriptor.configFields, id: \.id) { field in
+        VStack(alignment: .leading, spacing: 4) {
+          Text(field.label)
+            .font(UIStyle.meta)
+            .foregroundStyle(p.secondary)
+          if field.kind == .picker, let opts = field.options, !opts.isEmpty {
+            let selectionBinding = Binding<String>(
+              get: { configValues[field.id] ?? field.defaultValue ?? opts[0] },
+              set: { configValues[field.id] = $0 }
+            )
+            SettingsPopUp(
+              field.label,
+              selection: selectionBinding,
+              choices: opts.map { SettingsChoice(value: $0, label: $0) },
+              showsTitle: false
+            )
+          } else {
+            let textBinding = Binding<String>(
+              get: { configValues[field.id] ?? field.defaultValue ?? "" },
+              set: { configValues[field.id] = $0 }
+            )
+            TextField(field.placeholder ?? "", text: textBinding)
+              .textFieldStyle(.serein)
+          }
+        }
+      }
+
+      HStack {
+        if busy {
+          ThinkingLoader(settled: false, size: 13, color: p.accent)
+          Text("Probing \(descriptor.name)…")
+            .font(UIStyle.meta)
+            .foregroundStyle(p.secondary)
+        }
+        Spacer()
+        Button {
+          Task { await connectDynamicDescriptor(descriptor) }
+        } label: {
+          Text(busy ? "Verifying…" : "Connect & verify")
+            .font(UIStyle.bodyStrong)
+        }
+        .buttonStyle(PillButton(kind: .solid, small: true))
+        .disabled(busy || (descriptor.draftSpec != nil && !hasKey && apiKey.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
+      }
+    }
+    .padding(10)
+    .background(p.track.opacity(0.6), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+  }
+
+  private func connectDynamicDescriptor(_ descriptor: ProviderConnectDescriptor) async {
+    errorMessage = nil
+    connectedName = nil
+    busy = true
+    defer { busy = false }
+    do {
+      if var spec = descriptor.draftSpec {
+        spec.configFields = descriptor.configFields.isEmpty ? spec.configFields : descriptor.configFields
+        if !configValues.isEmpty {
+          spec.defaultFields = configValues
+        }
+        let trimmedKey = apiKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let device = try await deviceHost.saveCustomSpec(
+          spec,
+          apiKey: trimmedKey.isEmpty ? nil : trimmedKey,
+          probeBeforeSave: true
+        )
+        let capsule = deviceHost.setActiveDevice(device.id, for: threadID)
+        if let capsule {
+          try? await deviceHost.applyContextCapsule(capsule)
+        }
+        connectedName = device.name
+        try? await Task.sleep(nanoseconds: 700_000_000)
+        if !Task.isCancelled {
+          center.close()
+        }
+      } else if let sshHint = descriptor.sshHint, !sshHint.isEmpty {
+        sshInput = sshHint
+        center.descriptor = nil
+        center.tab = .ownVM
+      } else {
+        throw SereinError.invalid("Descriptor for \(descriptor.name) needs a draftSpec or sshHint.")
+      }
+    } catch {
+      errorMessage = error.localizedDescription
     }
   }
 

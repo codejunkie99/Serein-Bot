@@ -299,7 +299,7 @@ public enum SecretVault {
     return (host, parts.percentEncodedPath)
   }
 
-  static func placeholderIDs(_ text: String) -> [String] {
+  public static func placeholderIDs(_ text: String) -> [String] {
     placeholderPattern.matches(in: text, range: NSRange(text.startIndex..., in: text)).compactMap { match in
       Range(match.range(at: 1), in: text).map { String(text[$0]) }
     }

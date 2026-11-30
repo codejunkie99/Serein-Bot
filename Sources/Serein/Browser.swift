@@ -1776,8 +1776,22 @@ struct BrowserTask {
       else { throw SereinError.invalid("Only an assistant working on a hand-off has a team room.") }
       return try relay.roomTool(raw, request["arguments"] as? [String: Any] ?? [:], seatThread: run.spec.threadID)
     }
-    // Relay's orchestration tools: only its own run holds them (RelayToolHost).
-    if RelayTools.names.contains(raw) || RelayTools.teamNames.contains(raw) {
+    // Live `tools_more` query: merges built-in hidden groups with runtime capabilities in `CapabilityHost`.
+    if raw == ToolGroups.moreTool {
+      guard task.allowRelay else {
+        throw SereinError.invalid("Serein’s tools are only available to Serein.")
+      }
+      CapabilityHost.shared.attach(library: library)
+      let args = request["arguments"] as? [String: Any] ?? [:]
+      return try ToolGroups.more(
+        args,
+        reachable: ToolGroups.reachable(RelayTools.tools),
+        extraGroups: CapabilityHost.shared.dynamicGroups(),
+        extraSchemas: CapabilityHost.shared.dynamicToolSchemas()
+      )
+    }
+    // Relay's orchestration tools and live runtime capabilities (`cap:<slug>.<action>`).
+    if RelayTools.names.contains(raw) || RelayTools.teamNames.contains(raw) || CapabilitySpec.parseToolName(raw) != nil {
       guard task.allowRelay, let relay = RelayOrchestrator.shared else {
         throw SereinError.invalid("Serein’s tools are only available to Serein.")
       }
