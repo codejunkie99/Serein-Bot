@@ -46,10 +46,10 @@ public struct ModelRegistry: Equatable, Sendable {
       self.vision = vision
     }
   }
-  /// Seats run as delegated runs, and at most three of those work at once (`agent_start`).
-  public static let widthCap = 3
-  /// Different providers are the point of side-by-side seats, and two spread one plan's usage.
-  public static let perProvider = 2
+  /// Seats run as delegated runs with no artificial cap (paced by RAM and provider quotas).
+  public static let widthCap = Int.max
+  /// Different providers are the point of side-by-side seats, and round-robin spreads usage.
+  public static let perProvider = Int.max
 
   public var rows: [Row]
   public init(rows: [Row]) { self.rows = rows }
@@ -76,8 +76,8 @@ public struct ModelRegistry: Equatable, Sendable {
   /// twice. It keeps routes that can answer now, meet `need`, and are neither limited nor out of
   /// usage; orders them free, then a plan, then a route that bills each use, then most usage left,
   /// then fewest tokens spent lately by the provider and then by the model, keeping the rows'
-  /// order otherwise; and takes one route per provider before a second from any, and at most
-  /// `perProvider` from one. Fewer usable routes than asked returns fewer.
+  /// order otherwise; and round-robins across providers (best route per provider, then second,
+  /// etc.). Fewer usable routes than asked returns fewer.
   public func pick(need: Need, width: Int) -> [ModelRoute] {
     let wanted = min(max(width, 0), Self.widthCap)
     let ordered = rows.filter { $0.usable(need) }.enumerated().sorted {
@@ -85,11 +85,29 @@ public struct ModelRegistry: Equatable, Sendable {
       return (Self.costRank(a.route), -a.left, a.tokens5h, a.modelTokens5h, $0.offset)
         < (Self.costRank(b.route), -b.left, b.tokens5h, b.modelTokens5h, $1.offset)
     }.map(\.element)
+    var byProvider: [String: [Row]] = [:]
+    var providerOrder: [String] = []
+    for row in ordered {
+      if byProvider[row.provider] == nil { providerOrder.append(row.provider) }
+      byProvider[row.provider, default: []].append(row)
+    }
     var picked: [Row] = []
-    var providers: Set<String> = []
-    for row in ordered where picked.count < wanted && providers.insert(row.provider).inserted { picked.append(row) }
-    for row in ordered where picked.count < wanted && !picked.contains(where: { $0.route.id == row.route.id })
-      && picked.filter({ $0.provider == row.provider }).count < Self.perProvider { picked.append(row) }
+    var seenIDs: Set<String> = []
+    var round = 0
+    while picked.count < wanted {
+      var addedThisRound = false
+      for provider in providerOrder {
+        guard let list = byProvider[provider], round < list.count else { continue }
+        let row = list[round]
+        if seenIDs.insert(row.route.id).inserted {
+          picked.append(row)
+          addedThisRound = true
+          if picked.count >= wanted { break }
+        }
+      }
+      if !addedThisRound { break }
+      round += 1
+    }
     return picked.map(\.route)
   }
 

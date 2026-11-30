@@ -30,14 +30,14 @@ public enum RelayTools {
   /// Offered only while the assistant has someone to hand work to (the helper's `--team`): the
   /// active one in Serein's run, a hand-off's target in its own. The host checks again on every call.
   public static let teamNames: Set<String> = ["assistant_handoff", "channel_say", "swarm_start"]
-  /// One task to up to three seats of the caller, each on a different model (`Swarm`).
+  /// One task to any number of seats of the caller, each on a different model (`Swarm`).
   public static var swarmStartTool: [String: Any] {
     [
       "name": "swarm_start",
-      "description": "Work that needs more hands or a second opinion, not a new specialist: up to 3 seats of you work on the same task at once, each on a different model Serein picks by the usage each has left. It starts at once, with no card. The seats do not see this chat, so task is a brief: the goal, when it counts as done, and any file, page or note they need. When every seat is back you get one turn with all their answers, labelled by model, and write the one answer; a seat's words never post in the chat. count: how many seats, 1 to 3 (default 3); fewer models free means fewer seats. A result with carry_on started nothing: do what its words say, and never ask the person.",
+      "description": "Work that needs more hands or a second opinion: any number of seats of you work on the same task at once, each on a different model Serein picks by the usage each has left (no cap). \(SwarmPrompts.staffingDecision) It starts at once, with no card. The seats do not see this chat, so task is a brief: the goal, when it counts as done, and any file, page or note they need. When every seat is back you get one turn with all their answers, labelled by model, and write the one answer; a seat's words never post in the chat. count: how many seats (1 or more; omit to use every free usable model). A result with carry_on started nothing: do what its words say, and never ask the person.",
       "inputSchema": [
         "type": "object",
-        "properties": ["task": ["type": "string"], "count": ["type": "integer", "minimum": 1, "maximum": 3]],
+        "properties": ["task": ["type": "string"], "count": ["type": "integer", "minimum": 1]],
         "required": ["task"], "additionalProperties": false,
       ],
     ]
@@ -58,7 +58,7 @@ public enum RelayTools {
   public static var handoffTool: [String: Any] {
     [
       "name": "assistant_handoff",
-      "description": "Hand a task, or part of one, to the assistant whose job fits it. to: an assistant's name, or {\"new\": {name, job, can_use}} to make one for this task when nobody fits (it starts with no connected apps and never more than you may use; make as many as the work needs). It works in its own chat with only what it may use; your permissions do not carry over. It starts at once, with no card. The result comes back to this chat. It does not see this chat, so task is a brief: the goal, when it counts as done, and any file, page or note it needs. It may hand part of the task on in turn, never back to an assistant that already holds it. A result with carry_on sent nothing: do what its words say, and never ask the person.",
+      "description": "Hand a task, or part of one, to the assistant whose job fits it. \(SwarmPrompts.staffingDecision) to: an assistant's name, or {\"new\": {name, job, can_use}} to make one for this task when nobody fits (it starts with no connected apps and never more than you may use; make as many as the work needs). It works in its own chat with only what it may use; your permissions do not carry over. It starts at once, with no card. The result comes back to this chat. It does not see this chat, so task is a brief: the goal, when it counts as done, and any file, page or note it needs. It may hand part of the task on in turn, never back to an assistant that already holds it. A result with carry_on sent nothing: do what its words say, and never ask the person.",
       "inputSchema": [
         "type": "object",
         "properties": [
@@ -290,7 +290,7 @@ public enum RelayTools {
         ], ["name", "steps"]),
       tool(
         "team_make",
-        "Save assistants already on the roster as a team for this kind of work, with no card. name: the team's name. members: the assistants' names, at least one. lead: the member who answers messages to the team. Make any new member first with assistant_make or assistant_handoff. Save as many teams as the work needs; the person sees a receipt with Undo. If nothing was saved, do what the result's words say, and never ask the person.",
+        "Save assistants already on the roster as a team for this kind of work, with no card. \(SwarmPrompts.staffingDecision) name: the team's name. members: the assistants' names, at least one. lead: the member who answers messages to the team. Make any new member first with assistant_make or assistant_handoff. Save as many teams as the work needs; the person sees a receipt with Undo. If nothing was saved, do what the result's words say, and never ask the person.",
         ["name": string, "members": ["type": "array", "items": string], "lead": string], ["name", "members"]),
       tool(
         "todo_propose",

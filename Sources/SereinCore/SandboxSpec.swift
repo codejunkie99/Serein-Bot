@@ -189,7 +189,7 @@ public struct SandboxSpec: Codable, Identifiable, Equatable, Hashable, Sendable 
 
       if let body = action.bodyTemplate {
         let loc = "\(label).bodyTemplate"
-        try Self.validateTemplateSyntax(body, location: loc)
+        try Self.validateTemplateSyntax(body, location: loc, allowClosingBraces: true)
         if body.contains("{{key}}") { keyReferenced = true }
         if Self.looksLikePlaintextSecret(body) {
           throw SandboxSpecValidationError.plaintextSecretDetected(location: loc)
@@ -243,7 +243,7 @@ public struct SandboxSpec: Codable, Identifiable, Equatable, Hashable, Sendable 
     return false
   }
 
-  private static func validateTemplateSyntax(_ text: String, location: String) throws {
+  private static func validateTemplateSyntax(_ text: String, location: String, allowClosingBraces: Bool = false) throws {
     var index = text.startIndex
     while index < text.endIndex {
       if text[index...].hasPrefix("{{") {
@@ -260,7 +260,7 @@ public struct SandboxSpec: Codable, Identifiable, Equatable, Hashable, Sendable 
           throw SandboxSpecValidationError.malformedTemplate(location: location)
         }
         index = close.upperBound
-      } else if text[index...].hasPrefix("}}") {
+      } else if !allowClosingBraces && text[index...].hasPrefix("}}") {
         throw SandboxSpecValidationError.malformedTemplate(location: location)
       } else {
         index = text.index(after: index)

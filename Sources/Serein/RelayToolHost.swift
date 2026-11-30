@@ -1666,7 +1666,9 @@ import SereinCore
       }
       let targetDest = destination.isEmpty ? (alias ?? "") : destination
       if alias == nil {
-        _ = try SSHTarget.parse(targetDest)
+        guard SSHTarget.parse(targetDest) != nil else {
+          throw SereinError.invalid("Invalid SSH destination.")
+        }
       }
       let port = a["port"] as? Int
       device = Device(
@@ -1705,7 +1707,7 @@ import SereinCore
       guard !serverID.isEmpty else { throw SereinError.invalid("server_id is required for mcp devices.") }
       let endpoint = (a["endpoint"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
       if let endpoint, !endpoint.isEmpty {
-        guard case .valid = ProviderAddress.check(endpoint, place: .cloud) else {
+        guard ProviderAddress.check(endpoint, place: .cloud) == nil else {
           throw SereinError.invalid("MCP endpoint must be a public HTTPS URL.")
         }
       }

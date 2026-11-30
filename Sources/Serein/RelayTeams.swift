@@ -437,7 +437,7 @@ extension RelayOrchestrator {
     let back = record.side == .swarm ? "it goes back to you as the lead, who compares every seat's answer and writes the one the user sees"
       : record.mention != nil && record.parentID == nil ? "it posts in the chat, answering that message" : "it goes back to \(sender)"
     let asked = switch (record.side, record.mention) {
-    case (.swarm?, _): "You are one of up to \(Swarm.cap) seats working on the task below at once, each on a different model. Do all of it on your own, from the packet. Nothing you write posts in the chat."
+    case (.swarm?, _): "You are one seat in a multi-model swarm working on the task below at once, each on a different model. Do all of it on your own, from the packet. Nothing you write posts in the chat."
     case (.swarmLead?, _): "Your swarm's seats worked on the task below."
     case (.busy?, _): "The user wrote the message below in the chat they see while your reply there was still working. Answer it here, now, beside that reply."
     case (.background?, _): "The user asked the task below in the chat they see. Your reply there ran past \(Int(SideSeat.foregroundLimit)) seconds, so it moved here, to the background, and the chat is free. Carry it on to the end. The steps already done are in the packet's trail; never do again a step that is already done."

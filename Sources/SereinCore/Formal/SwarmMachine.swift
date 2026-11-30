@@ -206,10 +206,10 @@ enum SwarmMachine {
   static var machine: FormalMachine<SwarmWorld> {
     FormalMachine(
       name: "swarm",
-      bounds: "1 lead, registries of 3 and 2 plans beside a key, cap \(SideSeat.cap), up to 2 delegated runs, late and crashed seats, 1 stop, 1 relaunch",
+      bounds: "1 lead, registries of 3 and 2 plans beside a key, cap \(SideSeat.cap == Int.max ? "unlimited" : "\(SideSeat.cap)"), up to 2 delegated runs, late and crashed seats, 1 stop, 1 relaunch",
       start: SwarmWorld(), steps: SwarmWorld.steps(config),
       invariants: [
-        ("at most \(Swarm.cap) seats run at once", { w in w.seated <= Swarm.cap }),
+        ("at most \(Swarm.cap == Int.max ? "unlimited" : "\(Swarm.cap)") seats run at once", { w in w.seated <= Swarm.cap }),
         ("each seat reports at most once", { w in w.claims.values.allSatisfy { $0 <= 1 } }),
         ("the lead gets at most one merged turn", { w in w.merges <= 1 }),
         ("the merged answer posts at most once, and no seat's words post", { w in
