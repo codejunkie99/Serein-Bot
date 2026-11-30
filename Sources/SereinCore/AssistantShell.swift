@@ -268,6 +268,7 @@ public struct AssistantRowWords: Equatable, Sendable {
       let live: String = oneLine(phase) ?? "Working"
       return AssistantRowWords(text: live, tone: .working)
     case .paused: return AssistantRowWords(text: stopped ? "Stopped" : "Paused", tone: .faint)
+    case .checking: return AssistantRowWords(text: "Checking…", tone: .quiet)
     case .notConnected: return AssistantRowWords(text: "Not connected", tone: .quiet)
     case .offline: return AssistantRowWords(text: "Offline", tone: .quiet)
     case .ready, .unread:

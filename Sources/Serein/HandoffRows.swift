@@ -19,6 +19,17 @@ struct HandoffRows: View {
     ForEach(relay.handoffsHere) { record in
       VStack(alignment: .leading, spacing: 8) {
         HandoffStatusLine(record: record, relay: relay)
+        if let room = record.room,
+           let packetNumber = record.packet,
+           let packet = relay.rooms.packet(
+             record.id,
+             room: room,
+             n: packetNumber,
+             takesPrivate: ComputerHost.shared.takesPrivateChats(ComputerHost.shared.computer(for: record.to))
+           )
+        {
+          HandoffStripCard(packet: packet)
+        }
         if Self.showsCard(record) { HandoffResultCard(record: record, relay: relay) }
       }
     }

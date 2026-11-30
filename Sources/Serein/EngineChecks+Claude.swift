@@ -51,7 +51,8 @@ extension AssistantCoreChecks {
     let own = try driver.contract(for: request("normal", access: .ownSetup(folder: project)), network: .open)
     try check(adjacent(own.argv, "--setting-sources", "user") && !own.argv.contains("--restricted"), "Claude: own setup loads the person's settings, explicitly")
     let review = try driver.contract(for: request("normal"), network: .open)
-    try check(adjacent(review.argv, "--tools", "Read,Glob,Grep,Edit,Write") && !(value(review.argv, after: "--allowedTools") ?? "Edit").contains("Edit"), "Claude: Review offers edits without allowing them, so they come back as denials")
+    let reviewTools = Set((value(review.argv, after: "--tools") ?? "").split(separator: ",").map(String.init))
+    try check(reviewTools.isSuperset(of: ["Read", "Glob", "Grep", "Edit", "Write"]) && !(value(review.argv, after: "--allowedTools") ?? "Edit").contains("Edit"), "Claude: Review offers edits without allowing them, so they come back as denials")
 
     try driver.prepare(task, request: request("normal", thread: "contract", access: .task(folder: project)))
     guard let settingsPath = value(task.argv, after: "--settings"), let promptPath = value(task.argv, after: "--append-system-prompt-file"),

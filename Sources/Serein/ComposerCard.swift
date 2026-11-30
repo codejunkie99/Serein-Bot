@@ -8,6 +8,7 @@ struct ComposerCard: View {
   @Binding var asksFirst: Bool
   @Binding var model: String
   let models: [String]
+  var threadID: String = "composer-card"
   var placeholder = "Ask anything"
   /// The folder's name; nil shows "Work in a folder".
   var folder: String? = nil
@@ -41,10 +42,25 @@ struct ComposerCard: View {
           }.buttonStyle(PillButton(kind: asksFirst ? .tinted : .quiet, small: true))
             .accessibilityValue(asksFirst ? "On" : "Off").help("Serein asks before it acts")
           Spacer(minLength: 8)
-          // The system's own menu button: a drawn label loses its order inside a borderless menu.
-          Menu(model) {
-            ForEach(models, id: \.self) { name in Button(name) { model = name } }
-          }.menuStyle(.borderlessButton).fixedSize().font(AssistantType.meta).accessibilityLabel("AI app")
+          SereinMenuButton("AI app", help: "AI app: \(model)", width: 180, leading: true) {
+            for name in models {
+              SereinMenuItem.action(name, checked: model == name) { model = name }
+            }
+          } label: {
+            HStack(spacing: 4) {
+              Text(model)
+              InterfaceIcon(systemName: "chevron.down", size: 9)
+            }
+            .font(AssistantType.meta)
+            .foregroundStyle(p.secondary)
+            .padding(.horizontal, 6)
+            .frame(height: 28)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.pressable)
+          .fixedSize()
+          .accessibilityLabel("AI app")
+          DeviceChip(threadID: threadID)
           icon("mic", label: "Dictate", action: dictate)
           Button(action: send) {
             InterfaceIcon(systemName: "arrow.up", size: 13).foregroundStyle(empty ? p.faint : p.onAccent)

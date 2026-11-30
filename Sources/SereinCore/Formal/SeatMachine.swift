@@ -168,7 +168,7 @@ enum SeatMachine {
 
   static var machine: FormalMachine<SeatWorld> {
     FormalMachine(
-      name: "seats", bounds: "1 chat, 3 person messages, cap \(SideSeat.cap), up to 2 delegated runs, 1 relaunch",
+      name: "seats", bounds: "1 chat, 3 person messages, cap \(SideSeat.cap == Int.max ? "unlimited" : "\(SideSeat.cap)"), up to 2 delegated runs, 1 relaunch",
       start: SeatWorld(), steps: SeatWorld.steps(config),
       invariants: [
         ("no message is lost", { w in
@@ -182,7 +182,7 @@ enum SeatMachine {
           return Set(moved).count == moved.count
         }),
         ("no post is in the chat twice", { w in Set(w.chat).count == w.chat.count }),
-        ("at most \(SideSeat.cap) side seats run", { w in w.seated <= SideSeat.cap }),
+        ("at most \(SideSeat.cap == Int.max ? "unlimited" : "\(SideSeat.cap)") side seats run", { w in w.seated <= SideSeat.cap }),
         ("a message waiting for a seat says so", { w in
           w.ledger.records.allSatisfy { $0.state != .waiting || w.notices.contains($0.mention?.post ?? "") }
         }),

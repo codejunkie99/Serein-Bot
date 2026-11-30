@@ -95,7 +95,6 @@ struct TalkingSettings: View {
       }
       SettingsBlock("Serein talks") {
         Toggle("Read replies aloud", isOn: $speak)
-        SettingsNote("Speech is recognized on this Mac where it can be. In a call, replies are always read aloud, and holding the round button talks.")
       }
       SettingsAdvanced(page: "Talking", count: 6) {
       SettingsBlock("Setup and microphone") {
@@ -106,14 +105,12 @@ struct TalkingSettings: View {
       inCalls
       SettingsBlock("Privacy") {
         Toggle("Fix likely mishearings and drop fillers with my AI app", isOn: $proofread)
-        SettingsNote(
-          "Only when the recognizer is unsure of a word, and never on private pages. That short text goes to your AI app and uses your allowance.")
+        SettingsNote("Only for uncertain words; never private pages.")
         Toggle("Keep my recordings for 30 days", isOn: $keep)
-        SettingsNote(
-          keep
-            ? "Recordings stay on this Mac for 30 days. Private pages keep nothing."
-            : "Off. Audio is not saved.")
-        if keep { TalkRecordingsList() }
+        if keep {
+          SettingsNote("Kept locally 30 days; not private pages.")
+          TalkRecordingsList()
+        }
       }
       }
     }.onDisappear { meter.stop() }
@@ -124,7 +121,6 @@ struct TalkingSettings: View {
       TalkingWizard()
     } else {
       HStack {
-        Text("Check the microphone, pick a key and try a sentence.").role(.meta)
         Spacer()
         Button("Start guided setup") { guided = true }
       }
@@ -132,8 +128,6 @@ struct TalkingSettings: View {
   }
   @ViewBuilder private var pushToTalk: some View {
     Toggle("Hold a key to talk instead of typing", isOn: $enabled)
-    SettingsNote(
-      "Hold the key while Serein is in front, say it, and let go. Your words go into the field you are typing in, or are copied when no field has focus.")
     SettingsPopUp("Key", selection: $keyName, choices: TalkKey.allCases.map { SettingsChoice(value: $0.rawValue, label: $0.title) })
       .disabled(!enabled)
     if let warning = GlobeConflict.warning(for: key, usage: usage) {
@@ -149,12 +143,12 @@ struct TalkingSettings: View {
     Toggle("Say “Serein” to ask", isOn: Binding(get: { wake }, set: { setWake($0) }))
       // Turning it on needs ⌥Space (its bar) and a language this Mac recognizes on-device.
       .disabled(!wake && (!summonOn || TalkLanguageSupport.resolved() == nil))
-    SettingsNote(wakeNote)
+    if let wakeNote { SettingsNote(wakeNote) }
   }
   @ViewBuilder private var languageRows: some View {
     SettingsPopUp("Language", selection: $language, choices: languages.map { SettingsChoice(value: $0.id, label: $0.title) }, menuWidth: 260)
       .disabled(languages.isEmpty)
-    SettingsNote(languageNote)
+    if let languageNote { SettingsNote(languageNote) }
   }
   @ViewBuilder private var microphone: some View {
     HStack(spacing: 12) {
@@ -169,7 +163,6 @@ struct TalkingSettings: View {
     }
     if let message = meter.message { SettingsNote(message) }
     HStack(spacing: 6) {
-      Text("Recognition runs on this Mac with Apple Speech.").role(.meta)
       InfoPopoverButton(
         text:
           "Serein requires on-device recognition, so there is no speech model to download. Language availability depends on the models macOS has installed. Serein asks for microphone and speech-recognition access the first time you talk.",
@@ -181,9 +174,8 @@ struct TalkingSettings: View {
   private var inCalls: some View {
     SettingsBlock("In calls", info: "In a call, say “decline” to answer any question no. With “Answer low-risk questions by voice” on, “allow” answers clicks, typing, scrolling and going to a page: Serein reads the step back and allows it only after you say “yes”. Sending, posting, paying, deleting, booking, installing and settings always need a click. The microphone is closed while Serein speaks.") {
       Toggle("Speak progress in calls", isOn: $speakProgress)
-      SettingsNote("Short lines about what Serein is doing, and each question it asks, in its own words. Text from a page is never read out.")
       Toggle("Answer low-risk questions by voice", isOn: $voiceAnswers)
-      SettingsNote("In a call, say “allow” for a click, typing, scrolling or going to a page, then “yes” after Serein reads the step back. Sending, posting, paying, deleting, booking, installing and settings always need a click.")
+      SettingsNote("Say “allow” then “yes”; risky acts need a click.")
     }
   }
   /// On: asks macOS for speech recognition and the microphone first, and stays off if either is refused.
@@ -201,31 +193,27 @@ struct TalkingSettings: View {
       }
     }
   }
-  private var wakeNote: String {
+  private var wakeNote: String? {
     let shortcut = RelayHotKey.symbols(summon)
-    let about = "Serein listens on this Mac for its name, opens the \(shortcut) bar with what you say next and sends it when you pause. Nothing said before “Serein” is kept, and approvals still need you."
     if let wakeRefused { return wakeRefused }
-    if !summonOn { return "Needs “Ask Serein from any app with \(shortcut)” in Settings › Assistants › Ask from any app. " + about }
+    if !summonOn { return "Enable Ask from any app (\(shortcut))" }
     if !wake {
       if TalkLanguageSupport.resolved() == nil {
-        return "No language on this Mac can recognize speech without the network, so Serein can't listen for its name."
+        return "No on-device language"
       }
-      return about
+      return nil
     }
     switch listener.state {
-    case .off: return about
-    case .listening, .hearing:
-      return about + " Listening now; the menu bar shows a microphone. Paused while Serein speaks, during a call or dictation, and while the screen is locked."
-    case .paused(let why), .unavailable(let why): return why + " " + about
+    case .off: return nil
+    case .listening, .hearing: return "Listening now"
+    case .paused(let why), .unavailable(let why): return why
     }
   }
-  private var languageNote: String {
+  private var languageNote: String? {
     guard let id = TalkLanguageSupport.resolved() else {
-      return "No language on this Mac can recognize speech without the network."
+      return "No on-device language"
     }
     let name = Locale.current.localizedString(forIdentifier: id) ?? id
-    return language == TalkLanguage.automatic
-      ? "Follows your keyboard when its language is supported. Right now: \(name)."
-      : "Listening for \(name). Only languages that work on this Mac are listed."
+    return language == TalkLanguage.automatic ? "Using \(name)" : nil
   }
 }

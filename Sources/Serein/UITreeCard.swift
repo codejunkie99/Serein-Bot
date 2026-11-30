@@ -13,12 +13,23 @@ struct UITreeCard: View {
   var id: String = ""
   /// Sends a pressed button's message as the person's own; nil draws the buttons off.
   var send: ((String) -> Void)? = nil
+  @ObservedObject private var secretBuffer = UITreeSecretBuffer.shared
   @Environment(\.palette) private var p
 
   private var press: ((String) -> Void)? {
     guard let send else { return nil }
     return { label in
-      let words: String = UITreeValues.shared.kept.message(tree, in: id, pressing: label)
+      let secretLines: [String]
+      switch secretBuffer.commitSecrets(for: tree, in: id) {
+      case .failure:
+        return
+      case .success(let lines):
+        secretLines = lines
+      }
+      var words: String = UITreeValues.shared.kept.message(tree, in: id, pressing: label)
+      if !secretLines.isEmpty {
+        words += "\n" + secretLines.joined(separator: "\n")
+      }
       UITreeValues.shared.kept.press(words, in: id)
       send(words)
     }
@@ -34,6 +45,12 @@ struct UITreeCard: View {
         ForEach(Array(tree.blocks.enumerated()), id: \.offset) { index, block in
           UIBlockView(block: block, path: UITree.path("", index), view: id, press: press)
         }
+        if let err = secretBuffer.errorByView[id], !err.isEmpty {
+          Text(verbatim: err)
+            .font(AssistantType.meta)
+            .foregroundStyle(p.danger)
+            .fixedSize(horizontal: false, vertical: true)
+        }
       }
       .padding(UITreeMetrics.pad)
       .frame(maxWidth: AssistantMetrics.replyMax, alignment: .leading)
@@ -41,6 +58,77 @@ struct UITreeCard: View {
       .accessibilityElement(children: .contain)
       .accessibilityLabel(tree.title ?? "View")
     }
+  }
+}
+
+/// Ephemeral, memory-only buffer for `UIBlock.Kind.secret` fields.
+/// Never persisted to disk and never included in `UITree.message`: values move strictly
+/// from `SecureField` -> `SecretVault`/Keychain, then are wiped from memory.
+@MainActor final class UITreeSecretBuffer: ObservableObject {
+  static let shared = UITreeSecretBuffer()
+  @Published private var drafts: [String: String] = [:]
+  @Published var errorByView: [String: String] = [:]
+
+  private func key(view: String, path: String) -> String { "\(view)::\(path)" }
+
+  func draft(view: String, path: String) -> String {
+    drafts[key(view: view, path: path)] ?? ""
+  }
+
+  func setDraft(_ value: String, view: String, path: String) {
+    drafts[key(view: view, path: path)] = value
+    errorByView[view] = nil
+  }
+
+  func savedRecord(for block: UIBlock) -> SecretRecord? {
+    guard let relay = RelayOrchestrator.shared else { return nil }
+    let hosts = (block.hosts ?? []).compactMap(SecretVault.host)
+    if let sid = block.secretID, !sid.isEmpty,
+      let byID = relay.desk.secrets.first(where: { $0.id == sid && $0.savedAt != nil && $0.kind == .key })
+    {
+      return byID
+    }
+    return relay.desk.secrets.first { record in
+      record.savedAt != nil && record.kind == .key && hosts.contains { SecretVault.allows(record, host: $0) }
+    }
+  }
+
+  func commitSecrets(for tree: UITree, in view: String) -> Result<[String], SereinError> {
+    errorByView[view] = nil
+    let blocks = tree.secretBlocks
+    guard !blocks.isEmpty else { return .success([]) }
+    guard let relay = RelayOrchestrator.shared else { return .success([]) }
+    var statusLines: [String] = []
+    for (path, block) in blocks {
+      let k = key(view: view, path: path)
+      let typed = (drafts[k] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      let label = block.label ?? "API Key"
+      let hosts = (block.hosts ?? []).compactMap(SecretVault.host)
+      if !typed.isEmpty {
+        let target: SecretRecord
+        if let existing = savedRecord(for: block) {
+          target = existing
+        } else if let sid = block.secretID?.trimmingCharacters(in: .whitespacesAndNewlines), !sid.isEmpty {
+          target = SecretRecord(id: sid, name: label, hosts: hosts, kind: .key)
+        } else {
+          switch SecretVault.record(name: label, hosts: hosts, kind: .key, records: relay.desk.secrets) {
+          case .success(let rec): target = rec
+          case .failure(let refusal):
+            errorByView[view] = refusal.words
+            return .failure(.invalid(refusal.words))
+          }
+        }
+        if let err = relay.saveSecret(target, SecretEntry(key: typed)) {
+          errorByView[view] = err
+          return .failure(.invalid(err))
+        }
+        drafts.removeValue(forKey: k)
+        statusLines.append("\(label): Saved in Keychain (\(SecretVault.placeholder(target.id)), hosts: \(target.hosts.joined(separator: ", ")))")
+      } else if let existing = savedRecord(for: block) {
+        statusLines.append("\(label): Saved in Keychain (\(SecretVault.placeholder(existing.id)), hosts: \(existing.hosts.joined(separator: ", ")))")
+      }
+    }
+    return .success(statusLines)
   }
 }
 
@@ -150,6 +238,7 @@ struct UIBlockView: View {
   let view: String
   let press: ((String) -> Void)?
   @ObservedObject private var store = UITreeValues.shared
+  @ObservedObject private var secretBuffer = UITreeSecretBuffer.shared
   @Environment(\.palette) private var p
 
   var body: some View {
@@ -172,6 +261,7 @@ struct UIBlockView: View {
     case .stepper: stepper
     case .choice: choice
     case .input: input
+    case .secret: secretField
     case nil: EmptyView()
     }
   }
@@ -346,10 +436,7 @@ struct UIBlockView: View {
       controlLabel(AssistantType.meta, p.secondary)
       ViewThatFits(in: .horizontal) {
         GoalSegments(label: label, options: options.map { ($0, $0) }, selection: pick)
-        Picker(label, selection: pick) {
-          ForEach(options, id: \.self) { option in Text(verbatim: option).tag(option) }
-        }
-        .pickerStyle(.menu).labelsHidden().fixedSize()
+        SettingsPopUp(label, selection: pick, choices: options.map { SettingsChoice(value: $0, label: $0) }, showsTitle: false)
       }
     }
   }
@@ -366,6 +453,43 @@ struct UIBlockView: View {
         .padding(.horizontal, 10).frame(height: 32)
         .background(p.track, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
         .accessibilityLabel(label)
+    }
+  }
+
+  /// Keychain-only `SecureField` pinned to `block.hosts`. Value lives in `UITreeSecretBuffer`
+  /// until button press, writes directly to Keychain, and never enters `UITreeKept` or chat.
+  private var secretField: some View {
+    let saved = secretBuffer.savedRecord(for: block)
+    let hostsText = (block.hosts ?? []).joined(separator: ", ")
+    let draftBinding = Binding<String>(
+      get: { secretBuffer.draft(view: view, path: path) },
+      set: { secretBuffer.setDraft($0, view: view, path: path) }
+    )
+    return VStack(alignment: .leading, spacing: 6) {
+      HStack(spacing: 6) {
+        controlLabel(AssistantType.meta, p.secondary)
+        Spacer(minLength: 8)
+        UIBadge(
+          text: saved != nil ? "Saved in Keychain" : "Keychain · \(hostsText)",
+          tone: saved != nil ? .success : .neutral,
+          dot: saved != nil
+        )
+      }
+      SecureField(
+        block.placeholder ?? (saved != nil ? "Saved in Keychain (leave blank to keep)" : "Paste API key"),
+        text: draftBinding
+      )
+      .textFieldStyle(.plain)
+      .font(AssistantType.body)
+      .foregroundStyle(p.ink)
+      .padding(.horizontal, 10)
+      .frame(height: 32)
+      .background(p.track, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+      .overlay(
+        RoundedRectangle(cornerRadius: 8, style: .continuous)
+          .strokeBorder(saved != nil ? p.success.opacity(0.4) : p.line, lineWidth: UIStyle.hairline)
+      )
+      .accessibilityLabel("\(label), Keychain only")
     }
   }
 

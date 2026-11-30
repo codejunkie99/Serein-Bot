@@ -93,14 +93,21 @@ struct SessionLogSheet: View {
       }.frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(SessionLog.line(entry))
-      Menu {
-        actions(entry)
+      SereinMenuButton("Continue or fork from line \(entry.number)", help: "Continue from here or fork from here") {
+        [
+          SereinMenuItem.action("Continue from here") {
+            close()
+            agent.flow.continueFromLog(id, through: entry.id, fork: false)
+          },
+          .action("Fork from here") {
+            close()
+            agent.flow.continueFromLog(id, through: entry.id, fork: true)
+          },
+        ]
       } label: {
         InterfaceIcon(systemName: "arrow.triangle.branch", size: 12).foregroundStyle(p.secondary)
           .frame(width: 24, height: 22).contentShape(Rectangle())
-      }.composerMenu().fixedSize()
-        .help("Continue from here or fork from here")
-        .accessibilityLabel("Continue or fork from line \(entry.number)")
+      }
     }.contextMenu { actions(entry) }
   }
 

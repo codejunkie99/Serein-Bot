@@ -258,33 +258,32 @@ struct PasswordSettings: View {
       if !status.isEmpty { Text(status).font(UIStyle.font(12)).foregroundStyle(p.secondary) }
       if let error = vault.error { Text(error).font(UIStyle.font(12)).foregroundStyle(p.danger) }
     }.font(UIStyle.font(13)).foregroundStyle(p.ink).buttonStyle(QuietButton()).controlSize(.small)
-      .confirmationDialog(
+      .sereinConfirm(
         "Delete this saved sign-in?",
-        isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } })
+        isPresented: Binding(get: { deletion != nil }, set: { if !$0 { deletion = nil } }),
+        confirmTitle: "Delete",
+        destructive: true
       ) {
-        Button("Delete", role: .destructive) {
-          if let item = deletion {
-            do { try vault.remove(item) } catch { status = error.localizedDescription }
-          }
-          deletion = nil
+        if let item = deletion {
+          do { try vault.remove(item) } catch { status = error.localizedDescription }
         }
+        deletion = nil
       }
-      .confirmationDialog(
+      .sereinConfirm(
         "Delete \(forgetting?.name ?? "this key")?",
-        isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }), titleVisibility: .visible
+        isPresented: Binding(get: { forgetting != nil }, set: { if !$0 { forgetting = nil } }),
+        message: "Serein removes it from your Keychain. A task that needs it asks you for it again.",
+        confirmTitle: "Delete",
+        destructive: true
       ) {
-        Button("Delete", role: .destructive) {
-          if let record = forgetting {
-            if let relay {
-              status = relay.forgetSecret(record) ?? "Deleted from your Keychain."
-            } else {
-              status = "Serein is not running in this window yet."
-            }
+        if let record = forgetting {
+          if let relay {
+            status = relay.forgetSecret(record) ?? "Deleted from your Keychain."
+          } else {
+            status = "Serein is not running in this window yet."
           }
-          forgetting = nil
         }
-      } message: {
-        Text("Serein removes it from your Keychain. A task that needs it asks you for it again.")
+        forgetting = nil
       }
       .sheet(item: $codeFor) { item in
         VerificationCodeSheet(vault: vault, item: item) { codeFor = nil }.environment(\.palette, p)
@@ -308,9 +307,7 @@ struct PasswordSettings: View {
       if signIns.isEmpty && keys.isEmpty {
         SettingsEmptyRow(
           glyph: "key",
-          text: nothingSaved
-            ? "Nothing saved yet. Serein offers to save a sign-in after you use one, and asks for a key on a secure card when a task needs it."
-            : "Nothing matches.")
+          text: nothingSaved ? "Nothing saved yet." : "Nothing matches.")
       }
       ForEach(signIns) { item in signInRow(item) }
       ForEach(keys) { record in secretRow(record) }
@@ -422,9 +419,7 @@ private struct VaultNewItemSheet: View {
       SecureField(key ? "Key" : "Password", text: $secret).textFieldStyle(.serein)
         .accessibilityLabel(key ? "Key" : "Password")
       if let problem { Text(problem).font(UIStyle.font(12)).foregroundStyle(p.danger).fixedSize(horizontal: false, vertical: true) }
-      Text(key
-        ? "Kept in your Mac's Keychain. Serein puts it into a request only for that address, and the AI never sees it."
-        : "Kept in your Mac's Keychain. Serein fills it in for you on that site, and the AI never sees it.")
+      Text("Keychain only; AI never sees it.")
         .font(UIStyle.font(12)).foregroundStyle(p.secondary).fixedSize(horizontal: false, vertical: true)
       HStack(spacing: 8) {
         Spacer()
@@ -471,6 +466,7 @@ private struct VaultNewItemSheet: View {
 struct PasswordOptions: View {
   @StateObject private var vault = PasswordVault.shared
   @State private var status = ""
+  @State private var pendingImport: (rows: [PasswordImport], left: String)?
   @Environment(\.palette) var p
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
@@ -491,6 +487,17 @@ struct PasswordOptions: View {
       }
       if !status.isEmpty { Text(status).font(UIStyle.font(12)).foregroundStyle(p.secondary) }
     }.font(UIStyle.font(13)).foregroundStyle(p.ink).buttonStyle(QuietButton()).controlSize(.small)
+      .sereinConfirm(
+        "Import \(pendingImport?.rows.count ?? 0) \((pendingImport?.rows.count ?? 0) == 1 ? "password" : "passwords") into Serein’s Keychain?",
+        isPresented: Binding(get: { pendingImport != nil }, set: { if !$0 { pendingImport = nil } }),
+        message: "Existing entries for the same site and username will be updated. The source CSV remains unchanged." + (pendingImport?.left ?? ""),
+        confirmTitle: "Import"
+      ) {
+        if let pending = pendingImport {
+          pendingImport = nil
+          Task { await finishImportCSV(rows: pending.rows, left: pending.left) }
+        }
+      }
   }
   func exportCSV() {
     Task {
@@ -535,31 +542,29 @@ struct PasswordOptions: View {
           status = "No password in this file can be imported." + left
           return
         }
-        let alert = NSAlert()
-        alert.messageText = "Import \(rows.count) \(rows.count == 1 ? "password" : "passwords") into Serein’s Keychain?"
-        alert.informativeText =
-          "Existing entries for the same site and username will be updated. The source CSV remains unchanged." + left
-        alert.addButton(withTitle: "Import")
-        alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return }
-        try await vault.authenticate("Import passwords into Serein")
-        // One entry that the Keychain refuses must not stop the ones after it.
-        var count = 0
-        var refused = 0
-        var reason = ""
-        for row in rows {
-          do {
-            try vault.save(origin: row.origin, username: row.username, password: row.password)
-            count += 1
-          } catch {
-            refused += 1
-            if reason.isEmpty { reason = error.localizedDescription }
-          }
-        }
-        status = "Imported \(count) \(count == 1 ? "entry" : "entries")." + left
-          + (refused == 0 ? "" : " \(refused) could not be saved: \(reason)")
+        pendingImport = (rows, left)
       } catch { status = error.localizedDescription }
     }
+  }
+  private func finishImportCSV(rows: [PasswordImport], left: String) async {
+    do {
+      try await vault.authenticate("Import passwords into Serein")
+      // One entry that the Keychain refuses must not stop the ones after it.
+      var count = 0
+      var refused = 0
+      var reason = ""
+      for row in rows {
+        do {
+          try vault.save(origin: row.origin, username: row.username, password: row.password)
+          count += 1
+        } catch {
+          refused += 1
+          if reason.isEmpty { reason = error.localizedDescription }
+        }
+      }
+      status = "Imported \(count) \(count == 1 ? "entry" : "entries")." + left
+        + (refused == 0 ? "" : " \(refused) could not be saved: \(reason)")
+    } catch { status = error.localizedDescription }
   }
 }
 
@@ -583,13 +588,8 @@ private struct VerificationCodeSheet: View {
       Text("Verification code").font(UIStyle.section)
       Text(item.origin + (item.username.isEmpty ? "" : " · " + item.username)).font(UIStyle.mono(12))
         .foregroundStyle(p.secondary)
-      Text(
-        "Paste the setup key or the otpauth:// link the site shows when you turn on an authenticator app. Serein keeps it in your Keychain on this Mac only, and fills the current code when you choose Sign in as on a task."
-      ).font(UIStyle.font(12)).foregroundStyle(p.secondary).fixedSize(horizontal: false, vertical: true)
       SecureField(saved ? "Paste a new key to replace the saved one" : "Setup key or otpauth:// link", text: $setup)
-        .textFieldStyle(.plain).textInputCursor().padding(8)
-        .background(p.card, in: RoundedRectangle(cornerRadius: UIStyle.controlRadius))
-        .overlay(RoundedRectangle(cornerRadius: UIStyle.controlRadius).stroke(p.borderStrong))
+        .textFieldStyle(.serein)
       Button("Read QR code from the current tab") { readQR() }
         .help("Reads the site's setup QR code from the page in your current tab, on this Mac")
         .accessibilityLabel("Read the setup QR code from the current tab")

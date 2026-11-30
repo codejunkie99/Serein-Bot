@@ -68,6 +68,8 @@ extension RelayOrchestrator {
   static let cleanTools: Set<String> = [
     "remember", "recall", "forget", "memory_share", "rule_save", "rule_undo", ChatSettings.tool, "reminder_create", "reminder_cancel", "notify",
     "look_get", "look_set", "look_undo", "look_show", "ask_user",
+    "assistant_op", "device_connect_card", "device_add", "device_switch", "device_remove",
+    "device_provider_register", "capability_detect", "capability_register",
   ]
 
   // MARK: opening and the move of the old notes

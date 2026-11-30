@@ -83,9 +83,17 @@ struct ReplyStoryCard: View {
       if let exportNote { Text(verbatim: exportNote).font(AssistantType.meta).foregroundStyle(p.secondary) }
       if let details {
         Divider()
-        DisclosureGroup(detailsTitle, isExpanded: $expanded) {
-          MessageContent(text: details, showsCopyButton: true).padding(.top, 10)
-        }.font(AssistantType.meta).foregroundStyle(p.ink)
+        VStack(alignment: .leading, spacing: 10) {
+          HStack(spacing: 6) {
+            DisclosureChevron(open: $expanded, name: detailsTitle)
+            Button { expanded.toggle() } label: {
+              Text(detailsTitle).font(AssistantType.meta).foregroundStyle(p.ink)
+            }.buttonStyle(.pressable)
+          }
+          if expanded {
+            MessageContent(text: details, showsCopyButton: true)
+          }
+        }
       }
     }
     .padding(18).frame(maxWidth: AssistantMetrics.cardWide, alignment: .leading).assistantCard(p)
@@ -122,28 +130,35 @@ struct ReplyStoryCard: View {
         Button { step(1) } label: { Image(systemName: "chevron.right") }
           .buttonStyle(QuietButton()).disabled(scene == story.scenes.count - 1).accessibilityLabel("Next scene")
       }
-      Menu {
-        Button("Listen") {
-          if voice.isSpeaking { voice.stopSpeaking(at: .immediate) }
-          else {
-            player?.pause()
-            do {
-              let selected = try StoryNarration.voice(for: story)
-              for index in story.scenes.indices {
-                let words = StoryNarration.utterance(for: story, scene: index, voice: selected)
-                words.preUtteranceDelay = StoryNarration.lead
-                words.postUtteranceDelay = StoryNarration.tail
-                voice.speak(words)
-              }
-            } catch { exportNote = error.localizedDescription }
-          }
+      SereinMenuButton("More explanation options") {
+        var items: [SereinMenuItem] = [
+          .action("Listen") {
+            if voice.isSpeaking { voice.stopSpeaking(at: .immediate) }
+            else {
+              player?.pause()
+              do {
+                let selected = try StoryNarration.voice(for: story)
+                for index in story.scenes.indices {
+                  let words = StoryNarration.utterance(for: story, scene: index, voice: selected)
+                  words.preUtteranceDelay = StoryNarration.lead
+                  words.postUtteranceDelay = StoryNarration.tail
+                  voice.speak(words)
+                }
+              } catch { exportNote = error.localizedDescription }
+            }
+          },
+          .action("Save image…", disabled: exporting) { save(video: false) },
+          .action(exporting ? "Making video…" : "Save narrated video…", disabled: exporting || preparingVideo) {
+            save(video: true)
+          },
+        ]
+        if sourceLine != nil {
+          items.append(.action("Sources") { showingSources = true })
         }
-        Button("Save image…") { save(video: false) }.disabled(exporting)
-        Button(exporting ? "Making video…" : "Save narrated video…") { save(video: true) }.disabled(exporting || preparingVideo)
-        if sourceLine != nil { Button("Sources") { showingSources = true } }
-      } label: { Image(systemName: "ellipsis") }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .accessibilityLabel("More explanation options")
+        return items
+      } label: {
+        Image(systemName: "ellipsis")
+      }
     }.font(AssistantType.meta)
   }
   private func step(_ delta: Int) {

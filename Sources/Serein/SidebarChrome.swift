@@ -34,13 +34,12 @@ struct WallSidebar: View {
           Button { SearchPaletteCenter.shared.open = true } label: {
             InterfaceIcon(systemName: "magnifyingglass", size: 12)
           }.buttonStyle(GhostChromeStyle()).help("Search · ⌘K").accessibilityLabel("Search")
-          Menu {
-            SidebarCreateItems()
+          SereinMenuButton(SidebarCreateItems.label, help: SidebarCreateItems.label, leading: true) {
+            SidebarCreateItems.menuItems()
           } label: {
             InterfaceIcon(systemName: "plus", size: 12).foregroundStyle(p.ink.opacity(0.85))
               .frame(width: 26, height: 20).contentShape(Rectangle())
-          }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .help(SidebarCreateItems.label).accessibilityLabel(SidebarCreateItems.label)
+          }.buttonStyle(GhostChromeStyle())
         }
       }.padding(.horizontal, UIStyle.chromeInset)
       SidebarPanel(mode: .serein, browser: browser, agent: agent, selection: selection)

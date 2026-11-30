@@ -1022,6 +1022,23 @@ if CommandLine.arguments.contains("--verify-assistant-core") {
 }
 // Bounded model checkers over the team reducers; no window, no files (SereinCore/Formal).
 if CommandLine.arguments.contains("--verify-formal") { exit(FormalCheck.run(CommandLine.arguments) ? 0 : 1) }
+#if DEBUG
+if CommandLine.arguments.contains("--verify-devices") {
+  app.setActivationPolicy(.prohibited)
+  Task { @MainActor in
+    do {
+      let results = try await DeviceChecks.runAll()
+      for line in results { print(line) }
+      exit(0)
+    } catch {
+      fputs("FAIL: \(error.localizedDescription)\n", stderr)
+      exit(1)
+    }
+  }
+  app.run()
+  exit(1)
+}
+#endif
 if CommandLine.arguments.contains("--verify-research") {
   app.setActivationPolicy(.prohibited)
   Task { @MainActor in

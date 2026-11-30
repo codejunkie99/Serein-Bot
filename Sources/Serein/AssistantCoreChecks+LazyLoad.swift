@@ -153,6 +153,41 @@ extension AssistantCoreChecks {
         == AgentStep.label(tool: "assistant_delete", arguments: ["name": "Scout"])
         && AgentStep.label(tool: ToolGroups.moreTool, arguments: [:]) == "Looked at more tools",
       "A step through tool_run reads as the inner tool's own step")
+
+    // Live runtime capability packs appear in tools_more and pass through tool_run without touching tools/list.
+    let capSpec = CapabilitySpec(
+      id: "runpod",
+      name: "RunPod",
+      summary: "Manage RunPod GPUs",
+      docsURL: "https://docs.runpod.io",
+      allowedHosts: ["api.runpod.io"],
+      keychainID: "device.runpod",
+      actions: [
+        CapabilityActionSpec(
+          name: "list_pods",
+          description: "List active GPU pods",
+          effect: .read,
+          runner: .http(HTTPActionSpec(
+            method: "POST",
+            urlTemplate: "https://api.runpod.io/graphql",
+            headers: ["Authorization": "Bearer {{key}}"],
+            bodyTemplate: "{\"query\":\"{ myself { pods { id } } }\"}"
+          ))
+        ),
+      ]
+    )
+    let dynGroup = ToolGroups.Group(id: "cap:\(capSpec.id)", line: capSpec.summary, tools: ["cap:runpod.list_pods"])
+    let liveListing = try ToolGroups.more([:], reachable: reachable, extraGroups: [dynGroup], extraSchemas: capSpec.toolDefinitions())
+    let liveGroups = liveListing["groups"] as? [[String: Any]] ?? []
+    let dynRun = try ToolGroups.request(
+      ["name": "cap:runpod.list_pods", "arguments": [:]],
+      reachable: hiddenNames,
+      allowDynamicPrefix: true
+    )
+    try check(
+      liveGroups.contains(where: { ($0["group"] as? String) == "cap:runpod" })
+        && (dynRun["name"] as? String) == "cap:runpod.list_pods",
+      "Runtime capability packs appear in tools_more and route through tool_run with static tools/list intact")
   }
 }
 #endif

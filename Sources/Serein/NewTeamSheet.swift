@@ -91,36 +91,6 @@ private struct NewTeamSheetBody: View {
   }
 }
 
-/// A fixed header (a title, or "‹ New team" over it), a scrolling body and a fixed footer.
-struct SheetFrame<Content: View, Footer: View>: View {
-  var title: String
-  var subtitle: String? = nil
-  var back: (() -> Void)?
-  var backTitle = "‹ New team"
-  @ViewBuilder var footer: () -> Footer
-  @ViewBuilder var content: () -> Content
-  @Environment(\.palette) var p
-  var body: some View {
-    VStack(alignment: .leading, spacing: 0) {
-      VStack(alignment: .leading, spacing: 4) {
-        if let back {
-          Button(action: back) { Text(backTitle).font(UIStyle.meta).foregroundStyle(p.secondary) }
-            .buttonStyle(.pressable).keyboardShortcut("[", modifiers: .command)
-            .accessibilityLabel("Back")
-        }
-        Text(title).role(.title).lineLimit(1).accessibilityAddTraits(.isHeader)
-        if let subtitle { Text(subtitle).role(.meta) }
-      }.padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 16)
-      ScrollView {
-        VStack(alignment: .leading, spacing: 16, content: content).padding(.horizontal, 24).padding(.bottom, 16)
-          .frame(maxWidth: .infinity, alignment: .leading)
-      }.scrollBounceBehavior(.basedOnSize)
-      Rectangle().fill(p.line).frame(height: 1)
-      HStack(spacing: 8) { footer() }.padding(.horizontal, 24).frame(height: 52)
-    }
-  }
-}
-
 /// The caption over a group in the sheet (the settings caption).
 private struct SheetCaption: View {
   var text: String

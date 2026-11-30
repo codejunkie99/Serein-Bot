@@ -120,6 +120,7 @@ public enum FormalCheck {
     ("swarm", { SwarmMachine.machine.check() }),
     ("settings-undo", { SettingsMachine.machine.check() }),
     ("fills", { FillWorld.machine.check() }),
+    ("startup-probe", { StartupProbeMachine.machine.check() }),
   ]
 
   /// Runs every machine, or only those named in `arguments`, printing one result each; false when any is broken.

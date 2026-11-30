@@ -16,17 +16,24 @@ struct PrivacySettings: View {
   /// One page: what Serein sees, what it keeps, then web pages; every former sub-page is a section
   /// under its part (`SettingsInline`).
   var body: some View {
-    // Everyday first (docs/demos/simple-settings.decision.md): what Serein sees, what macOS lets it
-    // do, what you allowed for good, the sites it treats differently, history and what it keeps.
-    // The rest folds under Advanced; every list that takes an approval back stays one click away.
     VStack(alignment: .leading, spacing: 32) {
+      // 1. Serein
       PrivacyPage(browser: browser, confirmClear: $confirmClear, part: .sees)
-      ForEach([PrivacyKey.mac, PrivacyKey.allowed, PrivacyKey.sites, PrivacyKey.history], id: \.self, content: section)
-      PrivacyPage(browser: browser, confirmClear: $confirmClear, part: .keeps)
-      SettingsAdvanced(page: "Privacy", count: 7) {
+      ForEach([PrivacyKey.allowed, PrivacyKey.mac], id: \.self, content: section)
+      // 2. History & data
+      SettingsSection(PrivacyKey.history, title: "History & data") {
+        PrivacyHistorySettings(browser: browser, confirmClear: $confirmClear)
+      }
+      // 3. Sites Serein treats differently
+      SettingsSection(PrivacyKey.sites, title: PrivacyKey.titles[PrivacyKey.sites] ?? "Sites Serein treats differently") {
+        SiteRuleSettings()
+      }
+      // Advanced · 6
+      SettingsAdvanced(page: "Privacy", count: 6) {
         PrivacyPage(browser: browser, confirmClear: $confirmClear, part: .banners)
+        PrivacyHistoryAdvanced(browser: browser)
         ForEach(
-          [PrivacyKey.routineSites, PrivacyKey.signIns, PrivacyKey.pageTools, PrivacyKey.chats, PrivacyKey.permissions, PrivacyKey.blocking],
+          [PrivacyKey.signIns, PrivacyKey.permissions, PrivacyKey.blocking, PrivacyKey.chats, PrivacyKey.pageTools],
           id: \.self, content: section)
       }
     }
@@ -36,48 +43,27 @@ struct PrivacySettings: View {
   }
   @ViewBuilder private func sub(_ key: String) -> some View {
     switch key {
-    case PrivacyKey.history: PrivacyHistorySettings(browser: browser)
-    // From Privacy › Mac permissions: what macOS lets Serein do belongs with what Serein may do.
     case PrivacyKey.mac: MacPermissionsSettings()
-    // From Assistants: every standing yes with its Ask again, and every site rule with its Remove.
     case PrivacyKey.allowed:
       if let controller = RelayController.shared {
         RelayAsksSettings(relay: controller.relay, controller: controller)
       } else {
         SereinUnavailable().frame(height: 80)
       }
-    case PrivacyKey.sites:
-      PrivacySubpage(title: "Sites Serein treats differently", sentence: "Sites Serein never opens, or asks about first.") {
-        SettingsBlock("Sites Serein treats differently") { SiteRuleSettings() }
-      }
-    case PrivacyKey.routineSites:
-      PrivacySubpage(title: "Routine steps go ahead on", sentence: "Sites where a task's clicks, typing and moves between pages go ahead without a card.") {
-        SettingsBlock("Routine steps go ahead on") { RoutineSiteSettings() }
-      }
     case PrivacyKey.signIns:
-      PrivacySubpage(title: "Sites Serein stays signed in to", sentence: "Where your sign-ins stay for Serein's own work.") {
-        SettingsBlock("Sites Serein stays signed in to") { KeptSignInSettings(browser: browser) }
-      }
+      SettingsBlock("Sites Serein stays signed in to") { KeptSignInSettings(browser: browser) }
     case PrivacyKey.pageTools:
-      PrivacySubpage(title: "Tools that sites offer", sentence: "Let agents use the tools a site offers, only on the sites you list.") {
-        SettingsBlock("Page tools") { PageToolSettings() }
-      }
+      SettingsBlock("Page tools") { PageToolSettings() }
     case PrivacyKey.chats:
-      PrivacySubpage(title: "Chats on this Mac", sentence: "Chats from Claude Code and Codex, read on this Mac only.") {
-        SettingsBlock("Chats on this Mac") { SessionDiscoverySettings() }
-      }
+      SettingsBlock("Chats on this Mac") { SessionDiscoverySettings() }
     case PrivacyKey.permissions:
-      PrivacySubpage(title: "Site permissions", sentence: "What each site may use: the camera, the microphone, your location and more.") {
-        SettingsBlock("Permissions") {
-          SitePermissionSettings(browser: browser)
-          Divider().overlay(p.line)
-          SiteListSettings()
-        }
+      SettingsBlock("Permissions") {
+        SitePermissionSettings(browser: browser)
+        Divider().overlay(p.line)
+        SiteListSettings()
       }
     case PrivacyKey.blocking:
-      PrivacySubpage(title: "Ads and trackers", sentence: "Block ads and trackers on pages in Serein.") {
-        SettingsBlock("Ads and trackers") { BlockingSettings() }
-      }
+      SettingsBlock("Ads and trackers") { BlockingSettings() }
     default: EmptyView()
     }
   }
@@ -104,21 +90,8 @@ enum PrivacyKey {
   ]
 }
 
-/// A Privacy sub-page: its title and sentence over its content.
-private struct PrivacySubpage<Content: View>: View {
-  let title: String
-  let sentence: String
-  @ViewBuilder var content: () -> Content
-  var body: some View {
-    VStack(alignment: .leading, spacing: 24) {
-      SettingsPageHeader(title, sentence: sentence)
-      content()
-    }
-  }
-}
-
 private struct PrivacyPage: View {
-  enum Part { case sees, keeps, banners }
+  enum Part { case sees, banners }
   @ObservedObject var browser: BrowserModel
   @Binding var confirmClear: Bool
   let part: Part
@@ -126,23 +99,16 @@ private struct PrivacyPage: View {
   @GateStorage(SereinPageChip.shareKey, unreadable: false) private var sharePage = true
   /// Privacy › Most private choice by default (cookie and consent overlays on task pages).
   @GateStorage(BrowserModel.mostPrivateKey) private var mostPrivate = true
-  @AppStorage(TaskRecordings.keepKey) private var taskRecordingDays = 0
-  @ObservedObject private var gates = GateWatch.shared
-  private static let recordingChoices: [SettingsChoice<Int>] = [
-    SettingsChoice(value: 0, label: "Until quit"), SettingsChoice(value: 1, label: "1 day"), SettingsChoice(value: 7, label: "7 days"),
-  ]
   var body: some View {
     switch part {
-    case .sees: SettingsRowList("What Serein sees") { sees }
+    case .sees: SettingsRowList("Serein") { sees }
     case .banners: SettingsRowList("On task pages") { banners }
-    case .keeps:
-      SettingsRowList("What Serein keeps", note: "Messages are kept on this Mac. What you send goes to your chosen AI app.") { keeps }
     }
   }
   @ViewBuilder private var sees: some View {
     SettingsSwitchRow(
       title: "The page you're viewing",
-      answer: "Serein sees the page’s title and site, never a private page’s. It reads the page only when your question needs it, and it acts on the page only after you say yes.",
+      answer: "Title and site only; reads on request.",
       isOn: Binding(get: { sharePage }, set: { on in
         sharePage = on
         SereinPageChip.shared.refresh()
@@ -156,64 +122,72 @@ private struct PrivacyPage: View {
   @ViewBuilder private var banners: some View {
     SettingsSwitchRow(
       title: "Cookie and consent banners",
-      answer: "Serein picks the option that shares the least, such as Reject all, and the task shows what it chose. It never accepts all cookies without asking you.",
+      answer: "Picks least-sharing option; never auto-accepts.",
       isOn: $mostPrivate, label: "Most private choice by default",
       info: "When a cookie, consent or survey banner covers a page a task works on, Serein picks the option that shares the least, such as Reject all, and the task shows what it chose. It never accepts all cookies without asking you."
     ) {
       SettingsGlyphTile(systemName: "hand.raised")
     }
   }
-  @ViewBuilder private var keeps: some View {
-    SettingsChoiceRow(
-      title: "Task recordings", answer: "They stay on this Mac and are never shown to the AI.",
-      selection: $taskRecordingDays, choices: Self.recordingChoices,
-      info: "Record this task is in a task’s Options. Recordings stay on this Mac and are never shown to the AI. Unsaved ones are deleted after this time, or when Serein quits for Until quit; Save… keeps a copy where you choose. The pictures of Serein's computer in a task's steps are kept for the same time."
-    ) {
-      SettingsGlyphTile(systemName: "record.circle")
-    }
-    SettingsSummaryRow(
-      title: "Clear saved data…", answer: "History, downloads, cookies, passages, chats and more. Counts show before anything goes.",
-      danger: true, hint: "Opens the choice of what to clear", open: { confirmClear = true }
-    ) {
-      SettingsGlyphTile(systemName: "trash")
-    }
-  }
 }
 
-/// Privacy › History: save history, organize it (sends excerpts to your AI app), kept passages,
-/// the local library, how long it is kept, and the sites never saved. Private pages and the pages
-/// tasks work on never appear in it.
+/// Privacy › History & data: save history, keep history duration, task recordings, and clear saved data.
 private struct PrivacyHistorySettings: View {
   @ObservedObject var browser: BrowserModel
-  @GateStorage(FeaturePolicy.key(.timeline), unreadable: false) private var autoTimeline = false
+  @Binding var confirmClear: Bool
   @AppStorage("serein.retentionDays") private var retentionDays = 0
-  @GateStorage(BrowserTab.excludedSitesKey) private var excludedSites = ""
-  @Environment(\.palette) private var p
+  @AppStorage(TaskRecordings.keepKey) private var taskRecordingDays = 0
+  private static let recordingChoices: [SettingsChoice<Int>] = [
+    SettingsChoice(value: 0, label: "Until quit"), SettingsChoice(value: 1, label: "1 day"), SettingsChoice(value: 7, label: "7 days"),
+  ]
   var body: some View {
-    VStack(alignment: .leading, spacing: 24) {
-      SettingsPageHeader("History", sentence: "What Serein keeps of the pages you open here, and for how long.")
-      SettingsBlock("History") {
+    VStack(alignment: .leading, spacing: 16) {
+      SettingsBlock("History & data") {
         Toggle("Save history", isOn: $browser.historyEnabled)
-        Toggle("Organize history automatically", isOn: $autoTimeline)
-        KeptSettingsRow()
-        SettingsNote("When on, saved page excerpts go to your AI app after a pause. Uses its allowance.")
-        SettingsNote("Your visits, page titles, and up to 8,000 characters of page text stay in your local library. Private pages and the pages tasks work on never appear in your history.")
-      }
-      SettingsBlock("Local library") {
-        HStack {
-          Text("Storage")
-          Spacer()
-          Button("Show in Finder") { NSWorkspace.shared.open(browser.library.root) }
-        }
+          .toggleStyle(SettingsToggleStyle())
         SettingsPopUp("Keep history", selection: $retentionDays, choices: [
           SettingsChoice(value: 0, label: "Forever"), SettingsChoice(value: 30, label: "30 days"),
           SettingsChoice(value: 90, label: "90 days"), SettingsChoice(value: 365, label: "1 year"),
         ])
-        Button("Delete older history now") { browser.applyRetention() }
-        TextField("Do not save these sites (comma separated)", text: $excludedSites)
-          .textFieldStyle(.plain).textInputCursor().padding(8)
-          .background(p.track, in: RoundedRectangle(cornerRadius: UIStyle.controlRadius))
       }
+      SettingsRowList {
+        SettingsChoiceRow(
+          title: "Task recordings", answer: "Kept on this Mac only.",
+          selection: $taskRecordingDays, choices: Self.recordingChoices,
+          info: "Record this task is in a task’s Options. Recordings stay on this Mac and are never shown to the AI. Unsaved ones are deleted after this time, or when Serein quits for Until quit; Save… keeps a copy where you choose. The pictures of Serein's computer in a task's steps are kept for the same time."
+        ) {
+          SettingsGlyphTile(systemName: "record.circle")
+        }
+        SettingsSummaryRow(
+          title: "Clear saved data…", answer: "History, cookies, chats, and more.",
+          danger: true, hint: "Opens the choice of what to clear", open: { confirmClear = true }
+        ) {
+          SettingsGlyphTile(systemName: "trash")
+        }
+      }
+    }
+  }
+}
+
+/// Advanced history and local library controls folded under Privacy › Advanced.
+private struct PrivacyHistoryAdvanced: View {
+  @ObservedObject var browser: BrowserModel
+  @GateStorage(FeaturePolicy.key(.timeline), unreadable: false) private var autoTimeline = false
+  @GateStorage(BrowserTab.excludedSitesKey) private var excludedSites = ""
+  var body: some View {
+    SettingsBlock("Local library") {
+      Toggle("Organize history automatically", isOn: $autoTimeline)
+        .toggleStyle(SettingsToggleStyle())
+      SettingsNote("Sends saved excerpts to your AI app.")
+      KeptSettingsRow()
+      HStack {
+        Text("Storage")
+        Spacer()
+        Button("Show in Finder") { NSWorkspace.shared.open(browser.library.root) }
+      }
+      Button("Delete older history now") { browser.applyRetention() }
+      TextField("Do not save these sites (comma separated)", text: $excludedSites)
+        .textFieldStyle(.serein)
     }
   }
 }

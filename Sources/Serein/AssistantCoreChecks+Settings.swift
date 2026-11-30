@@ -50,7 +50,10 @@ extension AssistantCoreChecks {
     let all = SettingsCategory.all
     let names: [String] = all.map(\.id) + all.map(\.label) + all.flatMap(\.aliases)
     try check(!names.contains { $0.contains(SettingsCategory.separator) }, "No id, label or alias holds the separator")
-    try check(all.allSatisfy { !$0.summary.isEmpty }, "Every page has its one sentence")
+    try check(
+      all.filter { $0.id != "Passwords" }.allSatisfy { $0.summary.isEmpty }
+        && all.first(where: { $0.id == "Passwords" })?.summary.isEmpty == false,
+      "Settings pages omit boilerplate subtext sentences while keeping Vault's Keychain trust note")
     try MainActor.assumeIsolated { try settingsSearch(check) }
   }
 

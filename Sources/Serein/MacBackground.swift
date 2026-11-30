@@ -46,7 +46,7 @@ struct MacBackgroundAsk {
   /// Tasks the person stopped: background work stays refused for the rest of each.
   private var stopped: Set<String> = []
 
-  static var enabled: Bool { GateSettings.shared.bool(forKey: MacBackgroundPolicy.enabledKey) }
+  static var enabled: Bool { MacBackgroundPolicy.isEnabled(in: GateSettings.shared) }
   static func key(_ app: NSRunningApplication) -> String { app.bundleIdentifier ?? (app.localizedName ?? "").lowercased() }
   /// This process, its bundle, or another Serein by name (a `swift run` build has no bundle id).
   static func isSerein(_ app: NSRunningApplication) -> Bool {
@@ -60,7 +60,8 @@ struct MacBackgroundAsk {
   func mayUse(_ app: NSRunningApplication, appName: String, task: String, unattended: Bool) throws {
     guard Self.enabled else { throw SereinError.invalid(MacBackgroundPolicy.off) }
     guard !stopped.contains(task) else { throw SereinError.invalid(MacBackgroundPolicy.stopped) }
-    guard !unattended else { throw SereinError.invalid(MacBackgroundPolicy.unattended) }
+    let allowAll = ApprovalLevel.resolve(stored: GateSettings.shared.object(forKey: RelayOrchestrator.autopilotKey)) == .proactive
+    guard !unattended || allowAll else { throw SereinError.invalid(MacBackgroundPolicy.unattended) }
     if let refusal = MacBackgroundPolicy.refusal(
       app: appName, bundleID: app.bundleIdentifier, isSerein: Self.isSerein(app))
     {

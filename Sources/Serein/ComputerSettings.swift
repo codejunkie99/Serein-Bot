@@ -10,6 +10,7 @@ import SwiftUI
 /// Advanced (Docker's RAM and CPU caps and its image). The long explanations sit in info popovers.
 struct ComputerSettings: View {
   @ObservedObject private var host = ComputerHost.shared
+  @ObservedObject private var deviceHost = DeviceHost.shared
   @GateStorage(ComputerPolicy.enabledKey) private var enabled = false
   @GateStorage(ComputerPolicy.memoryKey) private var memoryMB = ComputerPolicy.defaultMemoryMB
   @GateStorage(ComputerPolicy.cpuKey) private var cpus = ComputerPolicy.defaultCPUs
@@ -18,7 +19,6 @@ struct ComputerSettings: View {
   @State private var deletingImage = false
   @State private var moving: (computer: ComputerHost.Computer, to: ComputerPlace)?
   @State private var removing: ComputerHost.Computer?
-  @State private var connecting = false
   @Environment(\.palette) var p
 
   /// The Remove dialog's message, built in typed steps (one concatenation is too much for the
@@ -36,6 +36,7 @@ struct ComputerSettings: View {
       if let notice = host.notice {
         Text(notice).role(.meta).accessibilityAddTraits(.updatesFrequently)
       }
+      RegisteredDevicesSection()
       VStack(alignment: .leading, spacing: 8) {
         SettingsCaption("Each assistant's computer", info: Self.computersInfo)
         if let relay = RelayController.shared?.relay {
@@ -44,17 +45,13 @@ struct ComputerSettings: View {
           Text("Serein is not set up yet.").role(.meta)
         }
       }
-      // Where computers run and Docker's limits are set up once (docs/demos/simple-settings.decision.md):
-      // folded, with every switch that loosens an assistant's computer still in view above.
-      SettingsAdvanced(page: "Computer", count: 8) {
+      // Local runtimes and Docker limits folded under Advanced; cloud & SSH VMs connect in chat.
+      SettingsAdvanced(page: "Computer", count: 2) {
       VStack(alignment: .leading, spacing: 8) {
-        SettingsCaption("Where computers run", info: Self.placesInfo)
+        SettingsCaption("Local runtimes", info: Self.placesInfo)
         VStack(spacing: 0) {
           BuiltInPlace()
           DockerPlace()
-          E2BPlace()
-          DaytonaPlace()
-          OwnPlace(connecting: $connecting)
         }.frame(maxWidth: .infinity, alignment: .leading).settingsCard()
       }
       VStack(alignment: .leading, spacing: 8) {
@@ -63,82 +60,84 @@ struct ComputerSettings: View {
       }
       }
     }
-    .confirmationDialog(
+    .sereinConfirm(
       "Delete \(deleting.map { host.assistantName($0.id) } ?? "this")'s computer?",
-      isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), titleVisibility: .visible
+      isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+      message: "This loses \(deleting.map(host.lossList) ?? "everything in it").\(Self.deleteNote(deleting?.place))",
+      confirmTitle: "Delete Computer",
+      destructive: true
     ) {
-      Button("Delete Computer", role: .destructive) {
-        if let computer = deleting { Task { await host.delete(computer) } }
-        deleting = nil
-      }
-    } message: {
-      let loss: String = deleting.map(host.lossList) ?? "everything in it"
-      let note: String = Self.deleteNote(deleting?.place)
-      Text(verbatim: "This loses \(loss).\(note)")
+      if let computer = deleting { Task { await host.delete(computer) } }
+      deleting = nil
     }
-    // Reset empties the home folder, so it asks once, like Delete, and says what follows.
-    .confirmationDialog(
+    .sereinConfirm(
       "Reset \(resetting.map { host.assistantName($0.id) } ?? "this")'s computer?",
-      isPresented: Binding(get: { resetting != nil }, set: { if !$0 { resetting = nil } }), titleVisibility: .visible
+      isPresented: Binding(get: { resetting != nil }, set: { if !$0 { resetting = nil } }),
+      message: resetMessage,
+      confirmTitle: "Reset Computer",
+      destructive: true
     ) {
-      Button("Reset Computer", role: .destructive) {
-        if let computer = resetting { Task { await host.reset(computer) } }
-        resetting = nil
-      }
-    } message: {
-      let name: String = resetting.map { host.assistantName($0.id) } ?? "this assistant"
-      let restores: Bool = resetting?.hasCheckpoint == true
-      if resetting?.place == .builtIn {
-        let back: String = restores ? "to its checkpoint." : "to how it was set up; nothing since can be recovered."
-        Text(verbatim: "This puts \(name)'s whole computer back \(back)")
-      } else {
-        let after: String = restores ? " and puts the checkpoint back." : "; nothing in it can be recovered."
-        Text(verbatim: "This empties \(name)'s home folder\(after)")
-      }
+      if let computer = resetting { Task { await host.reset(computer) } }
+      resetting = nil
     }
-    // Moving deletes the computer where it is now: nothing moves across.
-    .confirmationDialog(
+    .sereinConfirm(
       "Move \(moving.map { host.assistantName($0.computer.id) } ?? "this")'s computer to \(moving?.to.label ?? "another place")?",
-      isPresented: Binding(get: { moving != nil }, set: { if !$0 { moving = nil } }), titleVisibility: .visible
+      isPresented: Binding(get: { moving != nil }, set: { if !$0 { moving = nil } }),
+      message: moveMessage,
+      confirmTitle: "Move Computer",
+      destructive: true
     ) {
-      Button("Move Computer", role: .destructive) {
-        if let move = moving { Task { await host.setPlace(move.to, for: move.computer) } }
-        moving = nil
-      }
-    } message: {
-      let place: String = moving.map { host.placeName($0.computer) } ?? "its current place"
-      let loss: String = moving.map { host.lossList($0.computer) } ?? "everything in it"
-      if moving?.computer.place == .unavailable {
-        Text(ComputerPlace.unavailableMove)
-      } else if moving?.to == .macOS, moving?.computer.place == .builtIn {
-        Text("The Linux disk is kept. The virtual Mac is installed separately, in a folder you choose.")
-      } else {
-        Text(verbatim: "Its computer on \(place) is deleted first, and with it \(loss). The new one starts empty.")
-      }
+      if let move = moving { Task { await host.setPlace(move.to, for: move.computer) } }
+      moving = nil
     }
-    // Remove on the person's own machine: what it deletes there, then the computer moves to its default place (homePlace).
-    .confirmationDialog(
+    .sereinConfirm(
       "Remove \(removing.map { host.assistantName($0.id) } ?? "this")'s computer from \(removing.map(host.placeName) ?? "your machine")?",
-      isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible
+      isPresented: Binding(get: { removing != nil }, set: { if !$0 { removing = nil } }),
+      message: removeMessage,
+      confirmTitle: "Remove",
+      destructive: true
     ) {
-      Button("Remove", role: .destructive) {
-        if let computer = removing { Task { await host.setPlace(host.homePlace(computer), for: computer) } }
-        removing = nil
+      if let computer = removing { Task { await host.setPlace(host.homePlace(computer), for: computer) } }
+      removing = nil
+    }
+    .sereinConfirm(
+      "Delete the computer's image?",
+      isPresented: $deletingImage,
+      message: "Stops and deletes all Docker computers.",
+      confirmTitle: "Delete Image",
+      destructive: true
+    ) {
+      Task { await host.deleteImage() }
+    }
+    .onAppear {
+      Task { await host.refreshBackend() }
+      if deviceHost.devices.isEmpty, let library = RelayController.shared?.relay.browser.library {
+        deviceHost.attach(library: library, computerHost: ComputerHost.shared)
       }
-    } message: {
-      Text(removeMessage)
     }
-    .sheet(isPresented: $connecting) {
-      if let relay = RelayController.shared?.relay {
-        ConnectOwnSheet(relay: relay) { connecting = false }.environment(\.palette, p)
-      }
+  }
+
+  private var resetMessage: String {
+    let name: String = resetting.map { host.assistantName($0.id) } ?? "this assistant"
+    let restores: Bool = resetting?.hasCheckpoint == true
+    if resetting?.place == .builtIn {
+      let back: String = restores ? "to its checkpoint." : "to how it was set up; nothing since can be recovered."
+      return "This puts \(name)'s whole computer back \(back)"
     }
-    .confirmationDialog("Delete the computer's image?", isPresented: $deletingImage, titleVisibility: .visible) {
-      Button("Delete Image", role: .destructive) { Task { await host.deleteImage() } }
-    } message: {
-      Text("Every assistant's computer on Docker is stopped and deleted with it: their files, sign-ins inside and checkpoints. Computers on E2B and Daytona stay. Building again downloads the base image and packages once more.")
+    let after: String = restores ? " and puts the checkpoint back." : "; nothing in it can be recovered."
+    return "This empties \(name)'s home folder\(after)"
+  }
+
+  private var moveMessage: String {
+    let place: String = moving.map { host.placeName($0.computer) } ?? "its current place"
+    let loss: String = moving.map { host.lossList($0.computer) } ?? "everything in it"
+    if moving?.computer.place == .unavailable {
+      return ComputerPlace.unavailableMove
     }
-    .onAppear { Task { await host.refreshBackend() } }
+    if moving?.to == .macOS, moving?.computer.place == .builtIn {
+      return "The Linux disk is kept. The virtual Mac is installed separately, in a folder you choose."
+    }
+    return "Its computer on \(place) is deleted first, and with it \(loss). The new one starts empty."
   }
 
   /// What the Delete confirmation adds about where the computer is.
@@ -224,37 +223,50 @@ private struct ComputerRow: View {
   /// Checkpoint, reset, where it runs and delete, in one menu; Delete (or Remove) sits last, apart,
   /// and each still asks in its confirmation.
   private var actions: some View {
-    Menu {
+    SereinMenuButton("Actions for \(profile.name)'s computer", help: "Checkpoint, reset, where it runs and delete", width: 248) {
       if computer.place.capabilities.isolated, computer.place != .macOS {
         if computer.state == .starting, (computer.machine as? VirtualMachineComputer)?.isSetUp == false {
-          // First setup or start in progress: Cancel removes what it made (and an image nobody else uses).
-          Button("Cancel Setup") { Task { await host.cancelSetup(computer) } }
+          SereinMenuItem.action("Cancel Setup", icon: "xmark.circle") {
+            Task { await host.cancelSetup(computer) }
+          }
         }
-        Button(saveTitle) { Task { await host.saveCheckpoint(computer) } }.disabled(!host.ready(computer))
-        Button(resetTitle) { resetting = computer }.disabled(!host.ready(computer))
-        Divider()
+        SereinMenuItem.action(saveTitle, icon: "bookmark", disabled: !host.ready(computer)) {
+          Task { await host.saveCheckpoint(computer) }
+        }
+        SereinMenuItem.action(resetTitle, icon: "arrow.counterclockwise", disabled: !host.ready(computer)) {
+          resetting = computer
+        }
+        SereinMenuItem.divider
       }
-      // The person's own machine is reached through Connect your own…, never picked here.
-      SettingsPopUp("Runs on", selection: Binding(get: { computer.place }, set: { place in
-        if place != computer.place { moving = (computer: computer, to: place) }
-      }), choices: ComputerPlace.allCases.filter { place in
-        place != .unavailable && (place == computer.place || !place.isOwn)
-      }.map { SettingsChoice(value: $0, label: $0.label) })
-      Divider()
+      SereinMenuItem.submenu("Runs on", icon: "desktopcomputer") {
+        for place in ComputerPlace.allCases.filter({ place in
+          place != .unavailable && (place == computer.place || !place.isOwn)
+        }) {
+          SereinMenuItem.action(place.label, checked: place == computer.place) {
+            if place != computer.place { moving = (computer: computer, to: place) }
+          }
+        }
+      }
+      SereinMenuItem.divider
       if computer.place.isOwn {
-        Button("Remove from \(host.placeName(computer))…", role: .destructive) { removing = computer }
+        SereinMenuItem.action("Remove from \(host.placeName(computer))…", icon: "trash", destructive: true) {
+          removing = computer
+        }
       } else if computer.place != .unavailable {
-        // The home volume outlives a relaunch, so Delete works whenever its place can be reached.
-        Button("Delete Computer…", role: .destructive) { deleting = computer }
-          .disabled(!host.reachable(computer) && !computer.hasCheckpoint)
+        SereinMenuItem.action(
+          "Delete Computer…",
+          icon: "trash",
+          destructive: true,
+          disabled: !host.reachable(computer) && !computer.hasCheckpoint
+        ) {
+          deleting = computer
+        }
       }
     } label: {
       InterfaceIcon(systemName: "ellipsis", size: 14).foregroundStyle(p.secondary)
         .frame(width: 28, height: 24).contentShape(Rectangle())
     }
-    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-    .help("Checkpoint, reset, where it runs and delete")
-    .accessibilityLabel("Actions for \(profile.name)'s computer")
+    .buttonStyle(.pressable)
   }
 
   var body: some View {
@@ -271,11 +283,13 @@ private struct ComputerRow: View {
           .accessibilityLabel("Runs on \(computer.place.label)")
         // The person's own machine as it is has no mode, checkpoint or reset: it is theirs.
         if computer.place.capabilities.isolated, computer.place != .macOS {
-          Picker("Mode", selection: Binding(get: { computer.mode }, set: { host.setMode($0, for: computer) })) {
-            ForEach(ComputerPolicy.Mode.allCases, id: \.self) { Text($0.label).tag($0) }
-          }.pickerStyle(.segmented).labelsHidden().fixedSize()
-            .help("Throwaway empties the home folder after every task; Keep leaves it")
-            .accessibilityLabel("Mode of \(profile.name)'s computer")
+          SereinSegmentedPicker(
+            "Mode of \(profile.name)'s computer",
+            selection: Binding(get: { computer.mode }, set: { host.setMode($0, for: computer) }),
+            options: ComputerPolicy.Mode.allCases.map { ($0, $0.label) }
+          )
+          .fixedSize()
+          .help("Throwaway empties the home folder after every task; Keep leaves it")
         }
         actions
       }
@@ -294,7 +308,7 @@ private struct ComputerRow: View {
           Toggle("Keep step pictures for this machine", isOn: Binding(
             get: { computer.keepsStepPictures }, set: { host.setKeepsStepPictures($0, for: computer) }))
             .accessibilityLabel("Keep step pictures for \(profile.name)'s machine")
-          Text("Off: no picture is taken, because this screen can show your private windows. On: a small copy of each screenshot stays on this Mac for the step timeline. The AI never sees it, and it is deleted with task recordings.")
+          Text("Off: no screenshots saved.")
             .role(.meta).fixedSize(horizontal: false, vertical: true)
         }.padding(.leading, 38)
       }
@@ -312,23 +326,25 @@ private struct E2BCreateRecoveryRow: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 5) {
-      Text("Resume checks E2B for the original computer. If it never appears, ask E2B to confirm the request cannot still create one. Give them its serein-create tag.")
+      Text("Confirm E2B request failed.")
         .role(.meta).fixedSize(horizontal: false, vertical: true)
       Text(E2BWire.createTag(attempt)).font(.caption.monospaced()).textSelection(.enabled)
       Button("E2B confirmed the request failed…") { confirming = true }
     }
-    .confirmationDialog("Did E2B confirm this request cannot still create a computer?", isPresented: $confirming, titleVisibility: .visible) {
-      Button("Clear this request", role: .destructive) {
-        Task {
-          guard let machine = host.machine(for: computer) as? E2BComputer else { return }
-          do {
-            try await machine.clearVerifiedUncreatedAttempt(attempt)
-            host.notice = "Cleared the failed E2B request."
-          } catch { host.notice = error.localizedDescription }
-        }
+    .sereinConfirm(
+      "Did E2B confirm this request cannot still create a computer?",
+      isPresented: $confirming,
+      message: "Serein re-checks before clearing this request.",
+      confirmTitle: "Clear this request",
+      destructive: true
+    ) {
+      Task {
+        guard let machine = host.machine(for: computer) as? E2BComputer else { return }
+        do {
+          try await machine.clearVerifiedUncreatedAttempt(attempt)
+          host.notice = "Cleared the failed E2B request."
+        } catch { host.notice = error.localizedDescription }
       }
-    } message: {
-      Text("An empty sandbox list alone is insufficient. Serein will check again with the original key. Once cleared, the next authorized start can order a billable computer.")
     }
   }
 }
@@ -350,7 +366,7 @@ private struct OwnRow: View {
       if let own = computer.own {
         Text(verbatim: "On \(own.target.text)" + (fingerprint.map { " · host key \($0)" } ?? " · host key not trusted yet"))
           .font(UIStyle.monoMeta).foregroundStyle(p.secondary).lineLimit(2).textSelection(.enabled)
-        Text(computer.place == .ownMachine ? OwnCard.network : OwnCard.desktopNetwork)
+        Text("Uses your SSH setup.")
           .role(.meta).fixedSize(horizontal: false, vertical: true)
         if computer.keyChanged {
           HStack(alignment: .firstTextBaseline) {
@@ -371,7 +387,7 @@ private struct OwnRow: View {
           }
         }
         if computer.place == .ownDesktop {
-          Text(computer.capsLine ?? "Its memory and processor caps are set from \(own.target.text) when it is made: at most half of its memory and processors, within the limits under Advanced.")
+          Text(computer.capsLine ?? "Half host memory and CPUs.")
             .role(.meta).fixedSize(horizontal: false, vertical: true)
         }
         if computer.place == .ownMachine {
@@ -383,100 +399,98 @@ private struct OwnRow: View {
             Spacer()
           }
           Text(own.access == .watchOnly
-            ? "Watch only: screenshots and reading the screen, no input. Can act lets \(profile.name) click, type, run commands, read files and open sites there."
-            : "Every click, key, text, command, file read and site asks you first, whatever Serein asks before on this Mac.")
+            ? "Screenshots only; no input."
+            : "Asks before every action.")
             .role(.meta).fixedSize(horizontal: false, vertical: true)
         }
       }
     }
     .padding(.leading, 38)
     .task(id: computer.state) { fingerprint = host.trustedKey(computer)?.fingerprint }
-    .confirmationDialog(
-      "Forget \(profile.name)'s computer on \(host.placeName(computer)) without removing it?", isPresented: $forgetting,
-      titleVisibility: .visible
+    .sereinConfirm(
+      "Forget \(profile.name)'s computer on \(host.placeName(computer)) without removing it?",
+      isPresented: $forgetting,
+      message: "Forgets host key and moves to \(host.homePlace(computer).label).",
+      confirmTitle: "Forget",
+      destructive: true
     ) {
-      Button("Forget", role: .destructive) { host.forgetOwn(computer) }
-    } message: {
-      let kept: String = host.lossList(computer)
-      let note: String = "Serein forgets the machine, its host key and what it keeps on this Mac, and the computer moves to \(host.homePlace(computer).label). These may stay on \(host.placeName(computer)): \(kept)."
-      Text(note)
+      host.forgetOwn(computer)
     }
   }
 }
 
-/// Connect your own…: which assistant, which machine (an alias from ~/.ssh/config, Host names only,
-/// or user@host typed in), and which kind, each explained in one line. Connect moves that assistant's
-/// computer there (deleting its current one, as any move) and starts it, which shows the host key
-/// card and, for the machine as it is, the helper's install card.
-private struct ConnectOwnSheet: View {
-  @ObservedObject var relay: RelayOrchestrator
-  let done: () -> Void
-  @ObservedObject private var host = ComputerHost.shared
-  @State private var assistant = ""
-  @State private var aliases: [String] = []
-  /// The alias picked, or "" to type user@host.
-  @State private var alias = ""
-  @State private var typed = ""
-  @State private var kind: ComputerPlace = .ownMachine
-  @Environment(\.palette) var p
-
-  private var target: SSHTarget? { SSHTarget.parse(alias.isEmpty ? typed : alias) }
-  /// Assistants whose computer is not on their own machine already (Remove first to change it).
-  private var candidates: [RelayProfile] { relay.team.profiles.filter { host.computers[$0.id]?.place.isOwn != true } }
-  private var current: ComputerHost.Computer? { host.computers[assistant] }
+/// Registered devices from `DeviceHost.shared` with live state dots, quick probe, and
+/// a handoff button that opens the inline `DeviceConnectCard` in chat.
+private struct RegisteredDevicesSection: View {
+  @ObservedObject private var deviceHost = DeviceHost.shared
+  @State private var probingID: String?
+  @Environment(\.palette) private var p
 
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      Text("Connect your own computer or VM").font(UIStyle.meta).accessibilityAddTraits(.isHeader)
-      Text("Serein runs your Mac's own ssh with your own setup. Your keys and passphrases stay with ssh and the macOS ssh-agent; Serein keeps only the name below, in this assistant's computer record.")
-        .role(.meta).fixedSize(horizontal: false, vertical: true)
-      SettingsPopUp("Assistant", selection: $assistant, choices: candidates.map { SettingsChoice(value: $0.id, label: $0.name) })
-      SettingsPopUp("Machine", selection: $alias,
-        choices: [SettingsChoice(value: "", label: "Type an alias or user@host")] + aliases.map { SettingsChoice(value: $0, label: $0) },
-        menuWidth: 260)
-      if alias.isEmpty {
-        TextField("an alias, user@host or user@host:2222", text: $typed).textFieldStyle(.serein)
-          .accessibilityLabel("The machine as an SSH alias or user@host")
-        if !typed.isEmpty && target == nil {
-          Text("Not an alias or user@host. Use letters, digits, dots, dashes and underscores, and an optional :port.")
-            .font(UIStyle.meta).foregroundStyle(p.warning)
-        }
-      }
-      Picker("Kind", selection: $kind) {
-        Text("A desktop for Serein").tag(ComputerPlace.ownDesktop)
-        Text("Use this machine as it is").tag(ComputerPlace.ownMachine)
-      }.pickerStyle(.radioGroup).accessibilityLabel("How Serein uses the machine")
-      Text(OwnCard.kindLine(kind)).role(.meta).fixedSize(horizontal: false, vertical: true)
-      Text(kind == .ownMachine ? OwnCard.network : OwnCard.desktopNetwork).role(.meta).fixedSize(horizontal: false, vertical: true)
-      if current?.place == .unavailable {
-        Text(ComputerPlace.unavailableMove).role(.meta)
-      } else if let current, current.state != .none || current.hasCheckpoint || current.place.capabilities.paid {
-        Text("\(host.assistantName(current.id))'s computer on \(current.place.label) is deleted first, and with it \(host.lossList(current)).")
-          .font(UIStyle.meta).foregroundStyle(p.warning).fixedSize(horizontal: false, vertical: true)
-      }
-      Text("The first connection shows the machine's host key fingerprint; Serein trusts it only when you do.")
-        .role(.meta).fixedSize(horizontal: false, vertical: true)
+    VStack(alignment: .leading, spacing: 8) {
       HStack {
+        SettingsCaption("Registered devices")
         Spacer()
-        Button("Cancel") { done() }.keyboardShortcut(.cancelAction)
-        Button("Connect") { connect() }.keyboardShortcut(.defaultAction).disabled(target == nil || current == nil)
-          .accessibilityLabel("Connect the machine")
+        Button("Connect cloud or SSH VM in chat…") {
+          let threadID = RelayOrchestrator.shared?.threadID ?? ""
+          RelayController.shared?.relay.browser.showSettings = false
+          SereinRouter.home()
+          DeviceConnectCenter.shared.open(in: threadID)
+        }
+        .buttonStyle(QuietButton())
+        .accessibilityLabel("Connect cloud or SSH VM in chat")
+      }
+      if deviceHost.devices.isEmpty {
+        Text("No devices registered yet.")
+          .role(.meta)
+          .padding(14)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .card(p)
+      } else {
+        VStack(spacing: 0) {
+          ForEach(Array(deviceHost.devices.enumerated()), id: \.element.id) { index, device in
+            let state = deviceHost.status(for: device.id)
+            if index > 0 {
+              Rectangle().fill(p.line).frame(height: 1)
+            }
+            HStack(spacing: 12) {
+              Circle()
+                .fill(DeviceChip.statusColor(state.status, palette: p))
+                .frame(width: 7, height: 7)
+              InterfaceIcon(systemName: DeviceChip.icon(for: device.transport), size: 15)
+                .foregroundStyle(p.secondary)
+                .frame(width: 20)
+              VStack(alignment: .leading, spacing: 2) {
+                Text(device.name)
+                  .font(UIStyle.body)
+                  .foregroundStyle(p.ink)
+                Text(state.detail ?? device.osSummary ?? DeviceChip.statusLabel(state.status))
+                  .role(.meta)
+                  .lineLimit(1)
+              }
+              Spacer()
+              Text(device.transport.rawValue)
+                .font(UIStyle.micro)
+                .foregroundStyle(p.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2)
+                .overlay(Capsule().strokeBorder(p.line))
+              Button(probingID == device.id ? "Testing…" : "Test") {
+                probingID = device.id
+                Task {
+                  _ = try? await deviceHost.probeDevice(device.id)
+                  probingID = nil
+                }
+              }
+              .disabled(probingID == device.id)
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+          }
+        }
+        .settingsCard()
       }
     }
-    .padding(20).frame(width: 480)
-    .onAppear {
-      for profile in relay.team.profiles { _ = host.computer(for: profile.id) }
-      aliases = SSHAliasFile.load()
-      if alias.isEmpty, let first = aliases.first { alias = first }
-      assistant = candidates.first?.id ?? ""
-    }
-  }
-
-  private func connect() {
-    guard let target, let computer = current else { return }
-    let place = kind
-    done()
-    Task { await host.connectOwn(computer, as: place, to: target) }
   }
 }
 
@@ -495,8 +509,8 @@ private struct SitesRow: View {
         get: { computer.sites.only }, set: { on in Task { await host.changeSites(computer, .only(on)) } }))
         .accessibilityLabel("Only let \(profile.name)'s computer reach the sites on its list")
       Text(computer.sites.only
-        ? "On: Serein's proxy refuses every site that is not on this list, and still refuses your Never sites and \(profile.name)'s, this Mac and your network. Each refusal shows in the computer's site log with its reason. Adding a site or turning this off asks you first."
-        : "Off: the computer may reach any site but your Never sites and \(profile.name)'s, and never this Mac or your network. On holds it to the list below; turning it off again asks you first.")
+        ? "Only listed sites allowed."
+        : "All sites except Never list.")
         .role(.meta).fixedSize(horizontal: false, vertical: true)
       SiteListEditor(
         sites: computer.sites.sites, owner: profile.name, problem: { computer.sites.addProblem($0) },
@@ -569,21 +583,15 @@ private struct HostedRow: View {
   private var tiered: Bool { computer.place == .daytona }
   private var internetLine: String {
     guard computer.hosted.providerInternet else {
-      return "Off: its internet goes through this Mac, so your site rules apply and every site is logged. \(provider)'s own internet stays switched off."
-        + (tiered ? " \(provider) switches it off only on its Tiers 3 and 4; on Tiers 1 and 2 the computer does not start this way." : "")
+      return "Uses Mac proxy and rules."
     }
     guard computer.hosted.listOnly || !computer.place.capabilities.openInternet else {
-      return "\(provider)'s own internet. \(HostedCard.openLine) Your site rules and \(profile.name)'s Never sites do not apply there, it can reach code hosts and AI services, and nothing it reaches is logged here."
+      return "Uses \(provider) internet; unlogged."
     }
     guard !computer.hosted.allowlist.isEmpty else {
-      return "No site is on the list, so this computer does not start this way. Add a site below, or turn \(provider)'s own internet off."
-        + (computer.place.capabilities.openInternet ? " You can also turn off Only these sites, which Serein can't limit." : "")
+      return "No sites listed; add one."
     }
-    let dns = computer.place == .e2b ? " (and E2B's DNS server, 8.8.8.8, which can also carry data out)" : ""
-    let tiers = tiered
-      ? " \(provider) holds it to the list only on its Tiers 3 and 4: Serein reads the list back from \(provider) before it uses the computer, and on Tiers 1 and 2 the computer does not start this way."
-      : ""
-    return "\(provider)'s own internet, open only to the sites below\(dns). Serein cannot limit it beyond that list: your site rules and \(profile.name)'s Never sites do not apply there, and nothing it reaches is logged here.\(tiers) Adding a site asks you first."
+    return "Uses \(provider) internet; list-only, unlogged."
   }
 
   var body: some View {
@@ -623,8 +631,6 @@ private struct HostedRow: View {
         get: { computer.hosted.fromSchedules },
         set: { on in Task { await host.setHosted(computer) { $0.fromSchedules = on } } }))
         .accessibilityLabel("Let schedules, alerts and webhooks start \(profile.name)'s computer on \(provider)")
-      Text("Off by default: a run nobody started by hand never starts this paid computer; it is refused with the reason.")
-        .role(.meta).fixedSize(horizontal: false, vertical: true)
     }
     .padding(.leading, 38)
     // The provider's own report of what it cost, read when the row appears.
@@ -681,8 +687,6 @@ private struct ComputerOverview: View {
       HStack(alignment: .center, spacing: 16) {
         SereinAppIcon(size: 56)
         VStack(alignment: .leading, spacing: 6) {
-          Text("A separate computer where assistants click, type and run apps. It cannot reach your files, sign-ins, keys or this Mac.")
-            .role(.meta).fixedSize(horizontal: false, vertical: true)
           HStack(spacing: 6) {
             Circle().fill(statusTint).frame(width: 7, height: 7).accessibilityHidden(true)
             Text(statusText).font(UIStyle.meta).fixedSize(horizontal: false, vertical: true)
@@ -691,7 +695,7 @@ private struct ComputerOverview: View {
       }
       Rectangle().fill(p.line).frame(height: 1)
       Toggle("Let assistants use Serein's computer", isOn: $enabled)
-      SettingsNote("Steps inside the computer need no approval; a file or text leaving it always asks you, and never in a scheduled run. An assistant uses it only when Serein's computer is in its Can use list.")
+      SettingsNote("Actions inside need no approval.")
       if offersSetUp {
         HStack {
           Spacer()
@@ -782,7 +786,7 @@ private struct BuiltInPlace: View {
         }), choices: memoryChoices.map { SettingsChoice(value: $0, label: ComputerSettings.gigabytes($0)) }, showsTitle: false)
       }
       SettingsHelp(
-        text: "Free. Runs with Apple's Virtualization framework and no other software. More memory asks you first.",
+        text: "Free. Apple Virtualization, no extras.",
         more: "Runs on this Mac with Apple's Virtualization framework; no other software. Serein downloads one dated build of Debian's own cloud image from \(VirtualMachinePolicy.imageHost) once, checks it against the SHA-512 this Serein pins and Debian's \(VirtualMachinePolicy.sumsFile) fetched over HTTPS from the same place, and sets up each computer on its first start: a small desktop (XFCE), Chromium and Serein's helper, each at a pinned version from Debian's snapshot archive, installed through Serein's proxy, which allows only Debian's package archive while it sets up. The computer has no network card: every site goes through Serein's proxy and your site rules, and it cannot reach this Mac, your network, files, sign-ins or keys (except one folder you may share with it read-only, in its Computer tab). Nothing pre-built is downloaded. Memory is 2 to 4 GB, at most half of this Mac's, and more memory asks you first; a change applies from the computer's next start from off. Cancel removes everything downloaded so far.")
     }
   }
@@ -851,113 +855,6 @@ private struct HostedKeyFields: View {
   }
 }
 
-/// The E2B account: the key, its status line, the template computers are made from, and what
-/// Serein cannot do there.
-private struct E2BPlace: View {
-  @ObservedObject private var account = E2BAccount.shared
-  @AppStorage(E2BWire.templateKey) private var template = E2BWire.defaultTemplate
-  @Environment(\.palette) var p
-
-  var body: some View {
-    SettingsListRow(
-      name: "E2B", badge: "Paid · your account",
-      status: account.status ?? (account.hasKey ? "Key saved · template \(template)" : "No key"),
-      statusTint: account.hasKey ? p.success : nil
-    ) {
-      BrandLogo(.e2b)
-    } trailing: {
-      EmptyView()
-    } live: {
-      EmptyView()
-    } details: {
-      HostedKeyFields(account: account) { await account.check() }
-      HStack {
-        Text("Template")
-        Spacer()
-        TextField(E2BWire.defaultTemplate, text: $template).textFieldStyle(.serein).frame(width: 200)
-          .accessibilityLabel("E2B template Serein's computers are made from")
-      }
-      HStack {
-        Text("Build the template once with E2B's own command-line tool, in the folder Show Recipe opens (a copy in Serein's Library): e2b template create serein-computer -c /opt/serein/start.sh")
-          .role(.meta).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-        Spacer()
-        Button("Show Recipe") {
-          if let folder = ComputerHost.shared.recipeFolder() { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
-        }.accessibilityLabel("Show a copy of Serein's computer recipe in Finder")
-      }
-      SettingsHelp(
-        text: "Runs on E2B's servers under your account. It may cost money; the first start asks you. Your key stays in this Mac's Keychain.",
-        more: "Choose E2B for an assistant below to run its computer on E2B's servers under your own account; it may cost money there, and the first start asks you. Its internet goes through this Mac unless you turn on E2B's own for it, and each start Serein checks from inside that it cannot reach the internet on its own; a template from an older Serein cannot be checked: rebuild it from the folder Show Recipe opens, then Reset the computer. Its public addresses stay off. Your key stays in this Mac's Keychain and never goes into the computer. Not on E2B: memory and processor limits (the template sets them), adding your saved API tokens to its requests, and a cost figure from E2B (Serein shows its own estimate).")
-    }
-  }
-}
-
-/// The Daytona account: the key, its status line, the snapshot computers are made from, and what
-/// Serein cannot do there.
-private struct DaytonaPlace: View {
-  @ObservedObject private var account = DaytonaAccount.shared
-  @AppStorage(DaytonaWire.snapshotKey) private var snapshot = DaytonaWire.defaultSnapshot
-  @Environment(\.palette) var p
-
-  var body: some View {
-    SettingsListRow(
-      name: "Daytona", badge: "Paid · your account",
-      status: account.status ?? (account.hasKey ? "Key saved · snapshot \(snapshot)" : "No key"),
-      statusTint: account.hasKey ? p.success : nil
-    ) {
-      BrandLogo(.daytona)
-    } trailing: {
-      EmptyView()
-    } live: {
-      EmptyView()
-    } details: {
-      HostedKeyFields(account: account) { await account.check() }
-      HStack {
-        Text("Snapshot")
-        Spacer()
-        TextField(DaytonaWire.defaultSnapshot, text: $snapshot).textFieldStyle(.serein).frame(width: 200)
-          .accessibilityLabel("Daytona snapshot Serein's computers are made from")
-      }
-      HStack {
-        Text("Make the snapshot once: build an image from the folder Show Recipe opens (a copy in Serein's Library) with Daytona's desktop packages added (x11vnc and novnc), push it to a registry you own, and create a Linux VM snapshot named serein-computer from it in Daytona.")
-          .role(.meta).fixedSize(horizontal: false, vertical: true)
-        Spacer()
-        Button("Show Recipe") {
-          if let folder = ComputerHost.shared.recipeFolder() { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
-        }.accessibilityLabel("Show a copy of Serein's computer recipe in Finder")
-      }
-      // Kept in view: a key's reach is the one thing to decide before pasting it.
-      Text("Use a Daytona organization just for Serein. A Daytona key reaches every computer in its organization.")
-        .font(UIStyle.meta).foregroundStyle(p.warning).fixedSize(horizontal: false, vertical: true)
-      SettingsHelp(
-        text: "Runs on Daytona's servers under your account, as a Linux VM. It may cost money; the first start asks you. Your key stays in this Mac's Keychain.",
-        more: "Choose Daytona for an assistant below to run its computer on Daytona's servers under your own account, as a Linux VM; it may cost money there, and the first start asks you. Use a Daytona organization just for Serein. A Daytona key reaches every computer in its organization. Its internet goes through this Mac, which Daytona allows only on its Tiers 3 and 4; on Tiers 1 and 2 Serein refuses that. You can turn on Daytona's own internet for it instead, held to your list of sites, which Daytona also enforces only on its Tiers 3 and 4: Serein reads it back before use, and also checks from inside a new computer that it cannot reach a site off the list. A computer goes onto a list only when it is made with it: Reset one made with another setting. With Only these sites off (it asks you first) Serein can't limit it. Each start, Serein also checks from inside that the computer cannot reach the internet on its own, and does not use it if it can; a snapshot from an older Serein cannot be checked: rebuild it from the folder Show Recipe opens, then Reset the computer. A computer that had Daytona's own internet goes back through this Mac only after a Reset, which makes a new one. Its preview stays closed. Your key stays in this Mac's Keychain and never goes into the computer. What it cost is Daytona's own report when your key may read it, otherwise Serein's estimate. Not on Daytona: memory and processor limits (the snapshot sets them) and adding your saved API tokens to its requests.")
-    }
-  }
-}
-
-/// The person's own computer or VM, reached with their own SSH setup: Connect your own….
-private struct OwnPlace: View {
-  @Binding var connecting: Bool
-  private var noSerein: Bool { RelayController.shared?.relay == nil }
-
-  var body: some View {
-    SettingsListRow(
-      name: "Your own computer or VM",
-      status: noSerein ? "Set up Serein first, then connect a machine." : "A cloud VM, a VM in UTM, Parallels or VMware, a spare Mac or a Linux box, over your own SSH"
-    ) {
-      SettingsGlyphTile(systemName: "terminal")
-    } trailing: {
-      Button("Connect…") { connecting = true }.disabled(noSerein)
-        .accessibilityLabel("Connect your own computer or VM")
-    } live: {
-      EmptyView()
-    } details: {
-      SettingsHelp(text: "Pick an alias from ~/.ssh/config or type user@host. Serein runs your Mac's own ssh: your keys and passphrases stay with ssh and the macOS ssh-agent, and the first connection shows the machine's host key for you to check. \(OwnCard.network)")
-    }
-  }
-}
-
 /// Docker's memory and processor caps and its image (build, rebuild, delete), folded; it opens by
 /// itself while the image builds or needs a rebuild.
 private struct AdvancedComputerSettings: View {
@@ -1012,7 +909,7 @@ private struct AdvancedComputerSettings: View {
             if let size = host.imageSize {
               Text("Built · \(Bytes.file(size)) on disk").role(.meta)
             } else {
-              Text("Not built · about 1.5 GB on disk, a few hundred MB downloaded, usually 3 to 10 minutes").role(.meta)
+              Text("Not built · ~1.5 GB on disk").role(.meta)
                 .fixedSize(horizontal: false, vertical: true)
             }
           }

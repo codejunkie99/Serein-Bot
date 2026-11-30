@@ -211,15 +211,17 @@ private struct MCPConnectionRow: View {
           .accessibilityLabel("Remove \(package.name)")
       }
     }
-    .confirmationDialog("Remove \(package.name)?", isPresented: $removing, titleVisibility: .visible) {
-      Button("Remove", role: .destructive) {
-        do {
-          try host.remove(package)
-          message = "Removed \(package.name) and its sign-in."
-        } catch { message = error.localizedDescription }
-      }
-    } message: {
-      Text("Serein forgets this app, its reviewed tools and its sign-in. You can add it again by its address.")
+    .sereinConfirm(
+      "Remove \(package.name)?",
+      isPresented: $removing,
+      message: "Serein forgets this app, its reviewed tools and its sign-in. You can add it again by its address.",
+      confirmTitle: "Remove",
+      destructive: true
+    ) {
+      do {
+        try host.remove(package)
+        message = "Removed \(package.name) and its sign-in."
+      } catch { message = error.localizedDescription }
     }
   }
 

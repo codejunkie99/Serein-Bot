@@ -6,14 +6,15 @@ import Foundation
 /// side seat too, so the chat is free again. The shell (RelaySideSeats.swift) and the `seats`
 /// formal machine both decide with these.
 public enum SideSeat {
-  /// Side seats share "At most three delegated runs work at once" (`agent_start`, Relay.swift).
-  public static let cap = 3
+  /// Concurrency is uncapped (paced by RAM and provider quotas).
+  public static let cap = Int.max
   /// How long the person's own turn holds its chat before it moves to the background.
   public static let foregroundLimit: TimeInterval = 150
 
-  /// Whether one more side seat may start: those running or starting, plus the delegated runs
-  /// working now, stay under `cap`.
-  public static func free(seated: Int, delegated: Int) -> Bool { seated + delegated < cap }
+  /// Whether one more side seat may start: when `cap == Int.max`, concurrency is uncapped.
+  public static func free(seated: Int, delegated: Int) -> Bool {
+    cap == Int.max ? true : seated + delegated < cap
+  }
 
   /// Whether the turn that started at `startedAt` moves to the background now: past the limit,
   /// and not moved already (`moved`: a background seat answers its message).

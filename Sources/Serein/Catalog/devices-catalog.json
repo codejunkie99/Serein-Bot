@@ -1,0 +1,371 @@
+[
+  {
+    "id": "agent37",
+    "name": "Agent37",
+    "allowedHosts": ["api.agent37.com"],
+    "keychainID": "device.agent37",
+    "create": {
+      "method": "POST",
+      "urlTemplate": "https://api.agent37.com/v1/sandboxes",
+      "headers": {
+        "Authorization": "Bearer {{key}}",
+        "Content-Type": "application/json"
+      },
+      "bodyTemplate": "{\"image\":\"ubuntu-24.04\"}",
+      "responseIDPath": "id",
+      "responseSSHHostPath": "ssh_host"
+    },
+    "exec": {
+      "method": "POST",
+      "urlTemplate": "https://api.agent37.com/v1/sandboxes/{{sandboxId}}/exec",
+      "headers": {
+        "Authorization": "Bearer {{key}}",
+        "Content-Type": "application/json"
+      },
+      "bodyTemplate": "{\"command\":\"{{command}}\",\"cwd\":\"{{cwd}}\"}",
+      "responseOutputPath": "output",
+      "responseExitCodePath": "exit_code"
+    },
+    "pause": {
+      "method": "POST",
+      "urlTemplate": "https://api.agent37.com/v1/sandboxes/{{sandboxId}}/pause",
+      "headers": {
+        "Authorization": "Bearer {{key}}"
+      }
+    },
+    "delete": {
+      "method": "DELETE",
+      "urlTemplate": "https://api.agent37.com/v1/sandboxes/{{sandboxId}}",
+      "headers": {
+        "Authorization": "Bearer {{key}}"
+      }
+    },
+    "caps": ["shell", "desktop", "browser", "checkpoint"],
+    "docsURL": "https://agent37.com/docs"
+  },
+  {
+    "id": "e2b",
+    "name": "E2B",
+    "allowedHosts": ["api.e2b.app"],
+    "keychainID": "device.e2b",
+    "create": {
+      "method": "POST",
+      "urlTemplate": "https://api.e2b.app/sandboxes",
+      "headers": {
+        "X-API-Key": "{{key}}",
+        "Content-Type": "application/json"
+      },
+      "bodyTemplate": "{\"templateID\":\"base\"}",
+      "responseIDPath": "sandboxID"
+    },
+    "exec": {
+      "method": "POST",
+      "urlTemplate": "https://api.e2b.app/sandboxes/{{sandboxId}}/commands",
+      "headers": {
+        "X-API-Key": "{{key}}",
+        "Content-Type": "application/json"
+      },
+      "bodyTemplate": "{\"cmd\":\"{{command}}\",\"cwd\":\"{{cwd}}\"}",
+      "responseOutputPath": "stdout",
+      "responseExitCodePath": "exitCode"
+    },
+    "pause": {
+      "method": "POST",
+      "urlTemplate": "https://api.e2b.app/sandboxes/{{sandboxId}}/pause",
+      "headers": {
+        "X-API-Key": "{{key}}"
+      }
+    },
+    "delete": {
+      "method": "DELETE",
+      "urlTemplate": "https://api.e2b.app/sandboxes/{{sandboxId}}",
+      "headers": {
+        "X-API-Key": "{{key}}"
+      }
+    },
+    "caps": ["shell", "desktop", "browser", "checkpoint"],
+    "docsURL": "https://e2b.dev/docs"
+  },
+  {
+    "id": "daytona",
+    "name": "Daytona",
+    "allowedHosts": ["app.daytona.io"],
+    "keychainID": "device.daytona",
+    "create": {
+      "method": "POST",
+      "urlTemplate": "https://app.daytona.io/api/sandbox",
+      "headers": {
+        "Authorization": "Bearer {{key}}",
+        "Content-Type": "application/json"
+      },
+      "bodyTemplate": "{\"language\":\"python\"}",
+      "responseIDPath": "id"
+    },
+    "exec": {
+      "method": "POST",
+      "urlTemplate": "https://app.daytona.io/api/toolbox/{{sandboxId}}/toolbox/process/execute",
+      "headers": {
+        "Authorization": "Bearer {{key}}",
+        "Content-Type": "application/json"
+      },
+      "bodyTemplate": "{\"command\":\"{{command}}\",\"cwd\":\"{{cwd}}\"}",
+      "responseOutputPath": "result",
+      "responseExitCodePath": "exitCode"
+    },
+    "pause": {
+      "method": "POST",
+      "urlTemplate": "https://app.daytona.io/api/sandbox/{{sandboxId}}/stop",
+      "headers": {
+        "Authorization": "Bearer {{key}}"
+      }
+    },
+    "delete": {
+      "method": "DELETE",
+      "urlTemplate": "https://app.daytona.io/api/sandbox/{{sandboxId}}",
+      "headers": {
+        "Authorization": "Bearer {{key}}"
+      }
+    },
+    "caps": ["shell", "desktop", "browser", "checkpoint"],
+    "docsURL": "https://www.daytona.io/docs"
+  },
+  {
+    "id": "fly-sprites",
+    "name": "Fly Sprites",
+    "allowedHosts": ["api.sprites.dev"],
+    "keychainID": "device.fly-sprites",
+    "create": {
+      "method": "POST",
+      "urlTemplate": "https://api.sprites.dev/v1/sprites",
+      "headers": {
+        "Authorization": "Bearer {{key}}",
+        "Content-Type": "application/json"
+      },
+      "bodyTemplate": "{\"name\":\"serein-{{sandboxName}}\"}",
+      "responseIDPath": "id"
+    },
+    "exec": {
+      "method": "POST",
+      "urlTemplate": "https://api.sprites.dev/v1/sprites/{{sandboxId}}/exec",
+      "headers": {
+        "Authorization": "Bearer {{key}}",
+        "Content-Type": "application/json"
+      },
+      "bodyTemplate": "{\"cmd\":\"{{command}}\",\"cwd\":\"{{cwd}}\"}",
+      "responseOutputPath": "output",
+      "responseExitCodePath": "exit_code"
+    },
+    "pause": {
+      "method": "POST",
+      "urlTemplate": "https://api.sprites.dev/v1/sprites/{{sandboxId}}/checkpoint",
+      "headers": {
+        "Authorization": "Bearer {{key}}"
+      }
+    },
+    "delete": {
+      "method": "DELETE",
+      "urlTemplate": "https://api.sprites.dev/v1/sprites/{{sandboxId}}",
+      "headers": {
+        "Authorization": "Bearer {{key}}"
+      }
+    },
+    "caps": ["shell", "checkpoint"],
+    "docsURL": "https://sprites.dev/docs"
+  },
+  {
+    "id": "exe-dev",
+    "name": "exe.dev",
+    "allowedHosts": ["api.exe.dev"],
+    "keychainID": "device.exe-dev",
+    "create": {
+      "method": "POST",
+      "urlTemplate": "https://api.exe.dev/v1/vms",
+      "headers": {
+        "Authorization": "Bearer {{key}}",
+        "Content-Type": "application/json"
+      },
+      "bodyTemplate": "{}",
+      "responseIDPath": "id",
+      "responseSSHHostPath": "ssh_host"
+    },
+    "exec": {
+      "method": "POST",
+      "urlTemplate": "https://api.exe.dev/v1/vms/{{sandboxId}}/exec",
+      "headers": {
+        "Authorization": "Bearer {{key}}",
+        "Content-Type": "application/json"
+      },
+      "bodyTemplate": "{\"command\":\"{{command}}\",\"cwd\":\"{{cwd}}\"}",
+      "responseOutputPath": "stdout",
+      "responseExitCodePath": "exit_code"
+    },
+    "pause": {
+      "method": "POST",
+      "urlTemplate": "https://api.exe.dev/v1/vms/{{sandboxId}}/stop",
+      "headers": {
+        "Authorization": "Bearer {{key}}"
+      }
+    },
+    "delete": {
+      "method": "DELETE",
+      "urlTemplate": "https://api.exe.dev/v1/vms/{{sandboxId}}",
+      "headers": {
+        "Authorization": "Bearer {{key}}"
+      }
+    },
+    "sshHostTemplate": "{{sshHost}}",
+    "caps": ["shell", "desktop"],
+    "docsURL": "https://exe.dev/docs"
+  },
+  {
+    "id": "modal",
+    "name": "Modal",
+    "allowedHosts": ["api.modal.com"],
+    "keychainID": "device.modal",
+    "create": {
+      "method": "POST",
+      "urlTemplate": "https://api.modal.com/v1/sandboxes",
+      "headers": {
+        "Authorization": "Bearer {{key}}",
+        "Content-Type": "application/json"
+      },
+      "bodyTemplate": "{\"image\":\"debian:bookworm\"}",
+      "responseIDPath": "sandbox_id"
+    },
+    "exec": {
+      "method": "POST",
+      "urlTemplate": "https://api.modal.com/v1/sandboxes/{{sandboxId}}/exec",
+      "headers": {
+        "Authorization": "Bearer {{key}}",
+        "Content-Type": "application/json"
+      },
+      "bodyTemplate": "{\"command\":\"{{command}}\",\"workdir\":\"{{cwd}}\"}",
+      "responseOutputPath": "stdout",
+      "responseExitCodePath": "returncode"
+    },
+    "delete": {
+      "method": "DELETE",
+      "urlTemplate": "https://api.modal.com/v1/sandboxes/{{sandboxId}}",
+      "headers": {
+        "Authorization": "Bearer {{key}}"
+      }
+    },
+    "caps": ["shell"],
+    "docsURL": "https://modal.com/docs/guide/sandbox"
+  },
+  {
+    "id": "blaxel",
+    "name": "Blaxel",
+    "allowedHosts": ["api.blaxel.ai"],
+    "keychainID": "device.blaxel",
+    "create": {
+      "method": "POST",
+      "urlTemplate": "https://api.blaxel.ai/v0/sandboxes",
+      "headers": {
+        "X-Blaxel-Authorization": "Bearer {{key}}",
+        "Content-Type": "application/json"
+      },
+      "bodyTemplate": "{\"metadata\":{\"name\":\"serein-{{sandboxName}}\"}}",
+      "responseIDPath": "metadata.name"
+    },
+    "exec": {
+      "method": "POST",
+      "urlTemplate": "https://api.blaxel.ai/v0/sandboxes/{{sandboxId}}/process",
+      "headers": {
+        "X-Blaxel-Authorization": "Bearer {{key}}",
+        "Content-Type": "application/json"
+      },
+      "bodyTemplate": "{\"command\":\"{{command}}\",\"workingDir\":\"{{cwd}}\"}",
+      "responseOutputPath": "logs",
+      "responseExitCodePath": "exitCode"
+    },
+    "delete": {
+      "method": "DELETE",
+      "urlTemplate": "https://api.blaxel.ai/v0/sandboxes/{{sandboxId}}",
+      "headers": {
+        "X-Blaxel-Authorization": "Bearer {{key}}"
+      }
+    },
+    "caps": ["shell"],
+    "docsURL": "https://docs.blaxel.ai"
+  },
+  {
+    "id": "vercel-sandbox",
+    "name": "Vercel Sandbox",
+    "allowedHosts": ["api.vercel.com"],
+    "keychainID": "device.vercel-sandbox",
+    "create": {
+      "method": "POST",
+      "urlTemplate": "https://api.vercel.com/v1/sandboxes",
+      "headers": {
+        "Authorization": "Bearer {{key}}",
+        "Content-Type": "application/json"
+      },
+      "bodyTemplate": "{\"runtime\":\"node22\"}",
+      "responseIDPath": "sandbox.id"
+    },
+    "exec": {
+      "method": "POST",
+      "urlTemplate": "https://api.vercel.com/v1/sandboxes/{{sandboxId}}/cmd",
+      "headers": {
+        "Authorization": "Bearer {{key}}",
+        "Content-Type": "application/json"
+      },
+      "bodyTemplate": "{\"cmd\":\"sh\",\"args\":[\"-lc\",\"{{command}}\"],\"cwd\":\"{{cwd}}\"}",
+      "responseOutputPath": "stdout",
+      "responseExitCodePath": "exitCode"
+    },
+    "delete": {
+      "method": "POST",
+      "urlTemplate": "https://api.vercel.com/v1/sandboxes/{{sandboxId}}/stop",
+      "headers": {
+        "Authorization": "Bearer {{key}}"
+      }
+    },
+    "caps": ["shell"],
+    "docsURL": "https://vercel.com/docs/vercel-sandbox"
+  },
+  {
+    "id": "opensandbox",
+    "name": "OpenSandbox",
+    "allowedHosts": ["api.opensandbox.io"],
+    "keychainID": "device.opensandbox",
+    "create": {
+      "method": "POST",
+      "urlTemplate": "https://api.opensandbox.io/v1/sandboxes",
+      "headers": {
+        "Authorization": "Bearer {{key}}",
+        "Content-Type": "application/json"
+      },
+      "bodyTemplate": "{\"image\":\"ubuntu:24.04\"}",
+      "responseIDPath": "id"
+    },
+    "exec": {
+      "method": "POST",
+      "urlTemplate": "https://api.opensandbox.io/v1/sandboxes/{{sandboxId}}/exec",
+      "headers": {
+        "Authorization": "Bearer {{key}}",
+        "Content-Type": "application/json"
+      },
+      "bodyTemplate": "{\"command\":\"{{command}}\",\"cwd\":\"{{cwd}}\"}",
+      "responseOutputPath": "stdout",
+      "responseExitCodePath": "exitCode"
+    },
+    "pause": {
+      "method": "POST",
+      "urlTemplate": "https://api.opensandbox.io/v1/sandboxes/{{sandboxId}}/pause",
+      "headers": {
+        "Authorization": "Bearer {{key}}"
+      }
+    },
+    "delete": {
+      "method": "DELETE",
+      "urlTemplate": "https://api.opensandbox.io/v1/sandboxes/{{sandboxId}}",
+      "headers": {
+        "Authorization": "Bearer {{key}}"
+      }
+    },
+    "caps": ["shell", "checkpoint"],
+    "docsURL": "https://opensandbox.io/docs"
+  }
+]

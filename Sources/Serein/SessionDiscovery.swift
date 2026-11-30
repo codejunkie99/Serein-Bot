@@ -342,7 +342,7 @@ struct SessionDiscoverySheet: View {
                   Text(short(item.path)).font(UIStyle.micro).foregroundStyle(p.secondary)
                     .lineLimit(1).truncationMode(.middle)
                 }
-              }.toggleStyle(.checkbox).padding(.vertical, 3)
+              }.toggleStyle(SettingsToggleStyle()).padding(.vertical, 3)
             }
           }
         }

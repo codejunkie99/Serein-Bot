@@ -14,68 +14,12 @@ import SwiftUI
 struct AssistantDoesSettings: View {
   @ObservedObject var relay: RelayOrchestrator
   let profile: RelayProfile
-  @Environment(\.palette) private var p
-  /// Unsaved words; nil shows the saved ones.
-  @State private var jobDraft: String?
-  @State private var extraDraft: String?
-  @State private var problem: String?
   private var isMain: Bool { profile.id == relay.team.mainProfileID }
-  private var savedScope: AssistantScope { relay.editableScope(profile) }
-  private var job: String { jobDraft ?? savedScope.personaLine }
-  private var extra: String { extraDraft ?? savedScope.extraInstructions }
-  private var instructions: String { AssistantScope.instructions(persona: job, extra: extra) }
-  private var changed: Bool { instructions != AssistantScope.instructions(persona: savedScope.personaLine, extra: savedScope.extraInstructions) }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
-      SettingsPageHeader("What it does", sentence: "What \(profile.name) does for you, in its own words and yours.")
-      SettingsBlock("Its job") {
-        TextField("Writes and edits drafts", text: Binding(get: { job }, set: { value in
-          jobDraft = String(value.prefix(TeamProposal.personaLimit))
-        }))
-        .textFieldStyle(.serein).accessibilityLabel("What it does")
-        SettingsNote("One line \(profile.name) reads every turn. It grants nothing.")
-      }
-      SettingsBlock("Extra instructions") { extraField }
-      saveRow
       if isMain { SereinPersonaSettings(relay: relay, profile: profile) }
     }
-  }
-  private var extraField: some View {
-    VStack(alignment: .leading, spacing: 4) {
-      TextField("Added after your own instructions.", text: Binding(get: { extra }, set: { value in
-        // The whole saved text (the job line included) stops at the limit.
-        let joined: Int = AssistantScope.instructions(persona: job, extra: value).count
-        let over: Int = joined - AssistantScope.instructionsLimit
-        extraDraft = over > 0 ? String(value.dropLast(over)) : value
-      }), axis: .vertical)
-      .textFieldStyle(.plain).font(AssistantType.body).lineLimit(4...10).foregroundStyle(p.ink)
-      .padding(8).background(p.background, in: RoundedRectangle(cornerRadius: UIStyle.controlRadius))
-      .overlay(RoundedRectangle(cornerRadius: UIStyle.controlRadius).strokeBorder(p.borderStrong, lineWidth: UIStyle.hairline))
-      .accessibilityLabel("Extra instructions")
-      HStack {
-        Text("Added after your own instructions. They never replace them.").role(.meta)
-        Spacer(minLength: 8)
-        let count: Int = instructions.count
-        Text("\(count.formatted()) / \(AssistantScope.instructionsLimit.formatted())").font(AssistantType.figures)
-          .foregroundStyle(count >= AssistantScope.instructionsLimit ? p.danger : p.secondary).fixedSize()
-      }
-    }
-  }
-  private var saveRow: some View {
-    SettingsSaveBar(changed: changed, problem: problem, subject: "the job and the instructions", revert: {
-      jobDraft = nil
-      extraDraft = nil
-      problem = nil
-    }, save: save)
-  }
-  private func save() {
-    var scope: AssistantScope = savedScope
-    scope.instructions = instructions
-    problem = relay.saveFromSettings(profile, colour: AssistantColour.key(profile.colour), scope: scope)
-    guard problem == nil else { return }
-    jobDraft = nil
-    extraDraft = nil
   }
 }
 
@@ -111,7 +55,7 @@ struct AssistantAppsSettings: View {
   var body: some View {
     let scope: AssistantScope = relay.editableScope(profile)
     VStack(alignment: .leading, spacing: 24) {
-      SettingsPageHeader("Apps it can use", sentence: "What \(profile.name) may use. It never gets more than you allow Serein.")
+      SettingsPageHeader("Apps it can use", sentence: "")
       SettingsRowList("Can use", note: problem) {
         ForEach(AssistantPlace.allCases, id: \.self) { place in placeRow(place, scope: scope) }
       }
@@ -189,7 +133,6 @@ struct AssistantAppsSettings: View {
       Button("Add", action: addSite).buttonStyle(QuietButton()).disabled(site.trimmingCharacters(in: .whitespaces).isEmpty)
     }
     if let siteProblem { Text(verbatim: siteProblem).font(AssistantType.meta).foregroundStyle(p.danger) }
-    SettingsNote("\(profile.name) won't open these, on top of your own Never sites.")
   }
   private func addSite() {
     siteProblem = nil
@@ -254,10 +197,6 @@ struct AssistantAppsSettings: View {
       }
     }
     .disabled(ComposioApps.available && !appsLoaded)
-    SettingsNote(
-      choices.isEmpty
-        ? "No apps are connected yet. Connect them in the Marketplace."
-        : "\(profile.name) can't list, read or change an app switched off here. Your own settings for each app still apply.")
   }
   /// Off keeps the apps it has now, so the switches below start where it was; on is every app again.
   private func setEveryApp(_ every: Bool, choices: [AppChoice]) {
@@ -296,7 +235,7 @@ struct AssistantLinksSettings: View {
   var body: some View {
     let mine: [OwnedLink] = desk.links.filter { $0.spec.owner == profile.id }
     VStack(alignment: .leading, spacing: 24) {
-      SettingsPageHeader("Links", sentence: "Addresses other apps use to start \(profile.name). Ask \(profile.name) in its chat to make one.")
+      SettingsPageHeader("Links", sentence: "")
       SettingsRowList("Its links", note: unreadable ? RelayStateFile.words(for: RelayOrchestrator.linksFile) : nil) {
         if mine.isEmpty {
           SettingsEmptyRow(glyph: "link", text: "No links yet. Ask \(profile.name) to “make a link for when …”.")

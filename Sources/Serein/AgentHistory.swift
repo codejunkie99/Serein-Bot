@@ -269,16 +269,18 @@ struct AgentHistoryView: View {
       Spacer(minLength: 0)
     }.padding(24).frame(minWidth: 680, minHeight: 480).frame(width: 760, height: 580)
       .foregroundStyle(p.ink).background(p.panel)
+      .sereinMenuHost()
       .onAppear { refresh() }
       .onChange(of: browser.behaviorHistoryPreparing) { _, preparing in if !preparing { refresh() } }
-      .alert("Clear agent history?", isPresented: $confirmClear) {
-        Button("Cancel", role: .cancel) {}
-        Button("Clear", role: .destructive) {
-          do { try browser.clearBehaviorHistory(); selected = 0; selectedRun = ""; refresh() }
-          catch { status = error.localizedDescription }
-        }
-      } message: {
-        Text("This removes local event records and imported copies. Conversations and existing exports remain. Stop active tasks first.")
+      .sereinConfirm(
+        "Clear agent history?",
+        isPresented: $confirmClear,
+        message: "This removes local event records and imported copies. Conversations and existing exports remain. Stop active tasks first.",
+        confirmTitle: "Clear",
+        destructive: true
+      ) {
+        do { try browser.clearBehaviorHistory(); selected = 0; selectedRun = ""; refresh() }
+        catch { status = error.localizedDescription }
       }
   }
   func detail(_ event: AgentHistoryEvent) -> String {

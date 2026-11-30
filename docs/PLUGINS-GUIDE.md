@@ -31,7 +31,7 @@ description: Write the user's weekly report when they ask for it on Fridays.
 - `description` says when to use the skill.
 - The rest is the method.
 
-Serein lists installed skills and reads one before doing its job. A skill grants no access. Serein ships one skill of its own, `design-your-look`, and a plugin cannot replace it. Put more skills in `skills/<name>/SKILL.md` inside the same folder, next to any reference files they mention.
+Serein lists installed skills and reads one before doing its job. A skill grants no access. Serein ships four built-in skills of its own (`design-your-look`, `explain-visually`, `ui-sdk`, and `connect-computer`), and a plugin cannot replace them. Put more skills in `skills/<name>/SKILL.md` inside the same folder, next to any reference files they mention.
 
 ## 2. Tools: a small MCP server
 

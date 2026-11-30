@@ -35,20 +35,16 @@ public struct SettingsCategory: Equatable, Sendable, Identifiable {
   /// stays an alias of it (Appearance and Keyboard open General), and ReferenceSettings opens
   /// the part that holds what it had. Apps, connections and plugins are in the Marketplace (`moved`).
   public static let all: [SettingsCategory] = [
-    SettingsCategory("General", icon: "gearshape", aliases: ["Appearance", "Wallpaper", "Tabs", "Keyboard"],
-                     summary: "How Serein looks, starts and updates."),
-    SettingsCategory("Talking", label: "Voice", icon: "mic", aliases: ["Talking"], summary: "Talk to Serein, and choose how it talks back."),
-    SettingsCategory("Relay", label: "Assistants", icon: "person.2", aliases: ["Serein"],
-                     summary: "Your assistants, and how you reach them."),
+    SettingsCategory("General", icon: "gearshape", aliases: ["Appearance", "Wallpaper", "Tabs", "Keyboard"]),
+    SettingsCategory("Talking", label: "Voice", icon: "mic", aliases: ["Talking"]),
+    SettingsCategory("Relay", label: "Assistants", icon: "person.2", aliases: ["Serein"]),
     // The outside agents' MCP setup is a group on AI apps (`/mcp`).
-    SettingsCategory("Agents", label: "AI apps", icon: "terminal", aliases: ["AI apps", "MCP connection"],
-                     summary: "The AI apps Serein thinks with."),
-    SettingsCategory("Computer", label: "Serein's computer", icon: "desktopcomputer",
-                     summary: "A desktop of its own where an assistant works, apart from your Mac."),
-    SettingsCategory("Privacy", icon: "hand.raised", aliases: ["History"], summary: "What Serein sees, what it may do, and what it keeps."),
+    SettingsCategory("Agents", label: "AI apps", icon: "terminal", aliases: ["AI apps", "MCP connection"]),
+    SettingsCategory("Computer", label: "Serein's computer", icon: "desktopcomputer"),
+    SettingsCategory("Privacy", icon: "hand.raised", aliases: ["History"]),
     SettingsCategory("Passwords", label: "Vault", icon: "key", aliases: ["Passwords", "Import"],
-                     summary: "Sign-ins and keys Serein keeps for you, in your Mac's Keychain. The AI never sees them."),
-    SettingsCategory("Usage", icon: "chart.bar", summary: "What you do in Serein, counted on this Mac only."),
+                     summary: "Stored in Keychain; AI never sees them."),
+    SettingsCategory("Usage", icon: "chart.bar"),
   ]
 
   /// `pages` split by `group`, in order of first appearance: what Settings' list draws under

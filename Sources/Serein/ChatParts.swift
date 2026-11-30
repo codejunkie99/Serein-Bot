@@ -734,7 +734,7 @@ struct HeldBubbles: View {
     }
     // No AI app can answer: one card for the app this chat thinks with, for every held message.
     // Setup's own account choices stand in for it while they show.
-    if !settingUp, !SereinSurface.connected(relay.agent), relay.heldHere.contains(where: {
+    if !settingUp, SereinSurface.readiness(relay.agent) == .disconnected, relay.heldHere.contains(where: {
       HeldMessage.next($0.message, connected: false, online: online, now: Date()) == .wait(.noAI)
     }) {
       AIAppConnectCard(provider: relay.assistantEngine(relay.team.active).provider, agent: relay.agent,

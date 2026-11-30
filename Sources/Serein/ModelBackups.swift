@@ -170,11 +170,13 @@ struct ModelBackupsList: View {
   }
 
   var addMenu: some View {
-    Menu {
+    SereinMenuButton("Add a backup model", help: "Adds a model at the end of the list") {
       let candidates = addable
-      if candidates.isEmpty { Text("Every model that can answer is already a backup") }
-      ForEach(candidates) { candidate in
-        Button("\(candidate.name) · \(candidate.provider.name) · \(candidate.route.costClass.label)") {
+      if candidates.isEmpty {
+        return [SereinMenuItem.action("Every model that can answer is already a backup", disabled: true) {}]
+      }
+      return candidates.map { candidate in
+        SereinMenuItem.action("\(candidate.name) · \(candidate.provider.name) · \(candidate.route.costClass.label)") {
           backups.add(candidate.route)
         }
       }
@@ -183,9 +185,7 @@ struct ModelBackupsList: View {
         InterfaceIcon(systemName: "plus", size: 11)
         Text("Add a backup").font(UIStyle.font(12))
       }.foregroundStyle(KeelPicker.text(dark))
-    }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-      .help("Adds a model at the end of the list")
-      .accessibilityLabel("Add a backup model")
+    }
       .padding(.horizontal, 12).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
       .overlay(alignment: .top) { Rectangle().fill(KeelPicker.hairline(dark, 0.08)).frame(height: 1) }
   }

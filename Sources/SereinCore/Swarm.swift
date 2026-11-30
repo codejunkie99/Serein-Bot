@@ -26,8 +26,9 @@ public enum Swarm {
   /// shrank or some seats wait for a free one.
   public static func line(models: [String], asked: Int, waiting: Int) -> String {
     var words = "Asked \(models.count) model\(models.count == 1 ? "" : "s") at once: \(list(models))."
-    if models.count < min(asked, cap) {
-      words += " Only \(models.count) of \(min(asked, cap)) could take a seat now."
+    let target = min(asked, cap)
+    if target < Int.max, models.count < target {
+      words += " Only \(models.count) of \(target) could take a seat now."
     }
     if waiting > 0 {
       words += " \(waiting) \(waiting == 1 ? "waits" : "wait") for a free seat and \(waiting == 1 ? "starts" : "start") when one frees."

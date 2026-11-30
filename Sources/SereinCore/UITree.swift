@@ -9,9 +9,10 @@ import Foundation
 public struct UIBlock: Codable, Equatable, Sendable {
   public enum Kind: String, CaseIterable, Sendable {
     case column, row, grid, card, text, stat, badge, table, progress, list, divider, chart
-    case button, toggle, stepper, choice, input
+    case button, toggle, stepper, choice, input, secret
     var holdsChildren: Bool { self == .column || self == .row || self == .grid || self == .card }
-    /// A control: it holds a value the person sets, sent when a button is pressed.
+    /// A non-secret control: it holds a value the person sets, sent when a button is pressed.
+    /// `.secret` intentionally returns false so raw secrets never enter `UITreeKept` or `UITree.message`.
     public var holdsValue: Bool { self == .toggle || self == .stepper || self == .choice || self == .input }
   }
   public enum ButtonStyle: String, CaseIterable, Sendable { case primary, secondary }
@@ -63,8 +64,12 @@ public struct UIBlock: Codable, Equatable, Sendable {
   /// choice: 2 to `UITree.maxOptions`, and the one that starts picked (the first when absent).
   public var options: [String]?
   public var selected: String?
-  /// input: the hint in the empty field.
+  /// input / secret: the hint in the empty field.
   public var placeholder: String?
+  /// secret: 1 to `SecretVault.maxHosts` plain HTTPS hostnames this key may be sent to.
+  public var hosts: [String]?
+  /// secret: optional Keychain record id hint (slug); resolved via `SecretVault` on save.
+  public var secretID: String?
 
   public var kind: Kind? { Kind(rawValue: type) }
   public var toneValue: Tone { tone.flatMap(Tone.init(rawValue:)) ?? .neutral }
@@ -104,6 +109,7 @@ public struct UITree: Codable, Equatable, Sendable {
   public static let maxDetail = 120
   public static let maxButtons = 8
   public static let maxControls = 8
+  public static let maxSecrets = 3
   public static let maxOptions = 4
   public static let maxOption = 16
   /// What the person may type into one input.
@@ -151,6 +157,7 @@ public struct UITree: Codable, Equatable, Sendable {
       case .button: return ["[Button] " + (block.label ?? "")]
       case .toggle, .stepper, .choice: return [words([block.label, Self.initial(block).map { Self.words($0) }], ": ")]
       case .input: return ["[Input] " + words([block.label, block.placeholder], ", ")]
+      case .secret: return ["[Secret] " + words([block.label, (block.hosts ?? []).joined(separator: ", ")], " · ")]
       case .divider, nil: return []
       }
     }
@@ -184,6 +191,17 @@ public struct UITree: Codable, Equatable, Sendable {
       blocks.enumerated().flatMap { index, block -> [(path: String, block: UIBlock)] in
         let here: String = Self.path(parent, index)
         return block.kind?.holdsValue == true ? [(here, block)] : walk(block.children ?? [], here)
+      }
+    }
+    return walk(blocks, "")
+  }
+
+  /// Every Keychain-only `secret` block, in the order drawn, with its place.
+  public var secretBlocks: [(path: String, block: UIBlock)] {
+    func walk(_ blocks: [UIBlock], _ parent: String) -> [(path: String, block: UIBlock)] {
+      blocks.enumerated().flatMap { index, block -> [(path: String, block: UIBlock)] in
+        let here: String = Self.path(parent, index)
+        return block.kind == .secret ? [(here, block)] : walk(block.children ?? [], here)
       }
     }
     return walk(blocks, "")
@@ -239,7 +257,7 @@ public struct UITree: Codable, Equatable, Sendable {
     for (index, block) in blocks.enumerated() {
       if let found = check.block(block, at: "blocks[\(index)]", depth: 1) { return found }
     }
-    if check.controls > 0, check.buttons == 0 {
+    if (check.controls + check.secrets) > 0, check.buttons == 0 {
       return Problem(.missing, "The view has controls but no button. Add a button: pressing it is what sends their values.")
     }
     // The same test that keeps Serein from typing into a secret field (`ComputerHold`).
@@ -291,6 +309,7 @@ public struct UITree: Codable, Equatable, Sendable {
     var buttons = 0
     var controls = 0
     var inputs = 0
+    var secrets = 0
     var labels: Set<String> = []
 
     func string(_ value: String?, _ name: String, at path: String, limit: Int, required: Bool = false, lines: Bool = false) -> Problem? {
@@ -436,6 +455,26 @@ public struct UITree: Codable, Equatable, Sendable {
         inputs += 1
         if let found = control(block, at: here) { return found }
         return string(block.placeholder, "placeholder", at: here, limit: UITree.maxLabel)
+      case .secret:
+        secrets += 1
+        if secrets > UITree.maxSecrets {
+          return Problem(.tooMany, "There are more than \(UITree.maxSecrets) secret fields. Ask for less at once.")
+        }
+        if let found = label(block, at: here) { return found }
+        if let found = string(block.placeholder, "placeholder", at: here, limit: UITree.maxLabel) { return found }
+        if let sid = block.secretID, let found = string(sid, "secretID", at: here, limit: UITree.maxLabel) { return found }
+        let hosts = block.hosts ?? []
+        guard !hosts.isEmpty, hosts.count <= SecretVault.maxHosts else {
+          return Problem(.badValue, "\(here): hosts needs 1 to \(SecretVault.maxHosts) plain HTTPS hostnames such as api.runpod.io.")
+        }
+        for rawHost in hosts {
+          guard let normalized = SecretVault.host(rawHost),
+            ProviderAddress.syntax("https://\(normalized)", place: .cloud) == nil
+          else {
+            return Problem(.badValue, "\(here): host “\(String(rawHost.prefix(40)))” is not a valid public HTTPS hostname.")
+          }
+        }
+        return nil
       }
     }
 
@@ -486,6 +525,7 @@ public struct UITree: Codable, Equatable, Sendable {
       "chart": ["type": "object"],
       "on": ["type": "boolean"], "number": ["type": "number"], "min": ["type": "number"], "max": ["type": "number"],
       "step": ["type": "number"], "options": ["type": "array", "items": string], "selected": string, "placeholder": string,
+      "hosts": ["type": "array", "items": string], "secretID": string,
     ]
     return ["type": "array", "items": ["type": "object", "properties": properties, "required": ["type"]]]
   }
@@ -497,11 +537,12 @@ public struct UITree: Codable, Equatable, Sendable {
     + "table {headers, rows: arrays of strings}; progress {label, percent 0 to 100, detail}; list {items: [{title, detail, value, tone}], marker: none, bullet or number}; divider; "
     + "chart {chart: {kind: bar, line or pie, title, labels, series: [{name, values}], unit}}. tone is neutral, accent, success, warning or danger. "
     + "Controls the person can use: button {label, style: primary or secondary}; toggle {label, on}; stepper {label, number, min, max, step}; "
-    + "choice {label, options: 2 to \(maxOptions) short strings, selected}; input {label, placeholder} for one line of typed text. "
+    + "choice {label, options: 2 to \(maxOptions) short strings, selected}; input {label, placeholder} for one line of typed text; "
+    + "secret {label, hosts: [\"api.example.com\"], placeholder, secretID} for a Keychain-only API key field whose value is saved directly to macOS Keychain (never sent to chat or the model) and reported back only as a {{secret:<id>}} placeholder. "
     + "Pressing a button sends its label as the person's next message, with a line \"label: value\" under it for each toggle, stepper, choice and filled input in the view; act on that message as on anything they type. "
     + "To show the result, call ui_show again in that answer with the whole view as it is now: it takes the place of the view they pressed. "
     + "Controls do nothing until a button is pressed, so a view with controls needs a button. Give every button and control its own label, and make a button's label say exactly what pressing it asks for. "
-    + "Never ask for a password, a sign-in code, a key or card details in an input. "
+    + "Never ask for a password, a sign-in code, a key or card details in an input; use secret for API keys pinned to HTTPS hosts. "
     + "Limits: \(maxBlocks) blocks, \(maxDepth) levels, \(maxChildren) children, \(maxButtons) buttons, \(maxControls) controls. Every string is drawn as plain text, so write no Markdown. Use only facts you already have. "
     + "If the answer is an error, fix the block it names and call again. Do not repeat the view's contents in your reply."
 }

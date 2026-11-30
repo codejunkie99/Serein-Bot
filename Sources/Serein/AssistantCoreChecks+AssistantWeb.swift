@@ -33,8 +33,8 @@ extension AssistantCoreChecks {
     let otherChoices = (((other?["inputSchema"] as? [String: Any])?["properties"] as? [String: Any])?["destination"] as? [String: Any])?["enum"] as? [String] ?? []
     try check(otherChoices.contains("web"), "Without the flag, agent_start keeps web")
 
-    try check(W.promptLine.contains("mac_observe") && W.promptLine.contains("computer_open_url"), "The prompt sends websites to a Mac")
-    try check(W.promptLine.contains("signed in"), "The prompt sends a site that needs the person's account to their Mac")
+    try check(W.promptLine.contains("mac_observe") && W.promptLine.contains("background browser tabs"), "The prompt covers built-in background tabs and desktop browser")
+    try check(W.promptLine.contains("sign-ins"), "The prompt sends a site that needs the person's account to their Mac")
     try check(W.refusal.contains("mac_observe") && W.refusal.contains("computer_open_url"), "A refused tab tool names both Macs")
   }
 }

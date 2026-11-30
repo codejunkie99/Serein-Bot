@@ -240,12 +240,34 @@ enum Recovery: Equatable {
     guard let run, let hub, run.isActive, !detached else { return }
     switch event {
     case .session(let id, _): run.noteSession(id, hub: hub)
-    case .text(let text): run.noteText(text)
+    case .text(let text):
+      if run.spec.initiator == .handoff, run.spec.threadID.hasPrefix(RelayOrchestrator.seatPrefix) {
+        let seatID = String(run.spec.threadID.dropFirst(RelayOrchestrator.seatPrefix.count))
+        SwarmBoards.shared.markSeatActiveIfRetrying(seatID, hub: hub)
+      }
+      run.noteText(text)
     case .thinking(let text): run.noteThinking(text)
     // The split waits for the next text (as on the old path), so a turn's last message stays its answer.
     case .newMessage: run.messageStarted = true
-    case .retrying: run.noteRetry()
+    case .retrying(let attempt, _, let reason):
+      run.noteRetry()
+      if run.spec.initiator == .handoff, run.spec.threadID.hasPrefix(RelayOrchestrator.seatPrefix) {
+        let seatID = String(run.spec.threadID.dropFirst(RelayOrchestrator.seatPrefix.count))
+        SwarmBoards.shared.updateSeat(
+          seatID,
+          state: .retrying,
+          attempts: attempt + 1,
+          reason: reason,
+          postText: "Retrying (attempt \(attempt + 1)): \(reason)",
+          postKind: .update,
+          hub: hub
+        )
+      }
     case .toolStarted(let id, let name, let detail):
+      if run.spec.initiator == .handoff, run.spec.threadID.hasPrefix(RelayOrchestrator.seatPrefix) {
+        let seatID = String(run.spec.threadID.dropFirst(RelayOrchestrator.seatPrefix.count))
+        SwarmBoards.shared.markSeatActiveIfRetrying(seatID, hub: hub)
+      }
       // Counted only: Engines cuts the turn at its step budget (`.stepLimit`).
       run.record.lastEventAt = Date()
       run.record.toolCount += 1

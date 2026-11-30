@@ -224,12 +224,21 @@ struct SereinAttachment: Identifiable, Equatable {
     // Replying in the chat on screen only: another assistant's routine in its own chat shows on
     // that assistant's row, not here (`replyingHere`).
     return SereinStatus.current(
-      needsYou: waiting, connected: connected(agent), online: online, paused: relay.state.paused,
+      needsYou: waiting, connected: connected(agent), checking: checking(agent), online: online, paused: relay.state.paused,
       replying: relay.replyingHere, working: hub.slotted.count, unread: unread)
   }
+  /// Three-state startup connection readiness so the UI never flashes "Connect an AI app"
+  /// while the initial CLI probe is still running.
+  static func readiness(_ agent: AgentModel) -> ConnectionReadiness {
+    ConnectionReadiness.resolve(
+      hasReadyProvider: Provider.allCases.contains { $0.thinksForSerein && agent.canThink($0) },
+      startupProbing: HarnessRegistry.shared.startupProbing,
+      previewReady: RelayOrchestrator.previewReady)
+  }
+  static func checking(_ agent: AgentModel) -> Bool { readiness(agent) == .checking }
   /// An AI app is ready to think with (previews draw the ready state with `--ui-serein-ready`).
   static func connected(_ agent: AgentModel) -> Bool {
-    RelayOrchestrator.previewReady || Provider.allCases.contains { $0.thinksForSerein && agent.canThink($0) }
+    readiness(agent) == .connected
   }
 }
 
@@ -478,10 +487,7 @@ struct SereinFullHeader: View {
   private func menu() -> [SereinMenuItem] {
     guard let profile = relay.team.active else { return [] }
     let main: Bool = profile.id == relay.team.main?.id
-    return [
-      SereinMenuItem.action("Model…", icon: "cpu") { AssistantInspector.shared.show(profile.id, tab: .activity) },
-      .divider,
-    ] + AssistantRowMenu.items(relay: relay, profile: profile) { AssistantInspector.shared.show(profile.id, tab: .details) }
+    return AssistantRowMenu.items(relay: relay, profile: profile) { AssistantInspector.shared.show(profile.id, tab: .details) }
       .filter { !main || ($0.title != "Pin" && $0.title != "Unpin") }
       + AssistantRowMenu.sereinItems(relay: relay)
   }

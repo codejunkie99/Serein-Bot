@@ -54,19 +54,17 @@ struct MarketplaceApps: View {
       registry.clear(unless: now)
       registryNote = nil
     }
-    .confirmationDialog(
+    .sereinConfirm(
       "Connect a server nobody has reviewed?",
       isPresented: Binding(get: { trusting != nil }, set: { if !$0 { trusting = nil } }),
-      titleVisibility: .visible, presenting: trusting
-    ) { server in
-      Button("I trust this server") {
+      message: trusting.map { Self.trustWords($0) },
+      confirmTitle: "I trust this server"
+    ) {
+      if let server = trusting {
         trusting = nil
         // After the dialog has gone, so the sheet is not refused while it closes.
         DispatchQueue.main.async { adding = AddressRequest(address: server.url) }
       }
-      Button("Cancel", role: .cancel) { trusting = nil }
-    } message: { server in
-      Text(Self.trustWords(server))
     }
     .sheet(item: $adding) { request in
       MCPAddServerSheet(address: request.address) { note in

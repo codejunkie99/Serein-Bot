@@ -383,9 +383,11 @@ struct JevKeyForm: View {
           }
         }
       } else {
-        Picker("Key from", selection: $route) {
-          ForEach(FastSteps.Route.allCases, id: \.self) { Text($0.name).tag($0) }
-        }.pickerStyle(.segmented).labelsHidden()
+        SereinSegmentedPicker(
+          "Key from",
+          selection: $route,
+          options: FastSteps.Route.allCases.map { ($0, $0.name) }
+        )
         HStack(spacing: 8) {
           SecureField(route == .openRouter ? "Paste your OpenRouter key (sk-or-…)" : "Paste your TypeSafe key", text: $key)
             .textFieldStyle(.serein)

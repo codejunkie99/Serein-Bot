@@ -9,8 +9,8 @@
 | Level | What happens |
 | --- | --- |
 | Every step | Serein asks before each action on your Mac and before it starts a task. |
-| Only risky steps | Serein asks before it sends, posts, buys, deletes, signs out, or uses Terminal or System Settings. Routine steps go ahead. A new install starts here. |
-| Allow all | Serein and its tasks go ahead without asking. It fills what you saved on its own site and pays sites you named. |
+| Only risky steps | Serein asks before it sends, posts, buys, deletes, signs out, or uses Terminal or System Settings. Routine steps go ahead. |
+| Allow all | Serein and its tasks go ahead without asking. It fills what you saved on its own site and pays sites you named. A new install starts here. |
 
 Below Allow all, every payment asks you first. At Allow all, Serein pays only a site you named in your own message, never one a page, a file or another app's reply names. Type a rule like “ask me before you pay” and it asks again.
 

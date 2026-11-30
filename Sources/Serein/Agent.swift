@@ -976,8 +976,8 @@ enum TaskMode: String, Codable, CaseIterable, Identifiable {
       // Built in typed steps: as one chained expression the type checker gives up.
       var helperList: [String] = [task.file.path]
       if task.isolated { helperList.append("--isolated") }
-      // Serein's own assistant works on websites through a Mac, never its built-in tabs (AssistantWeb).
-      if relay { helperList.append(AssistantWeb.flag) }
+      // Built-in background browser tabs stay enabled on Serein's main assistant so web tasks run
+      // silently in the background without stealing desktop focus.
       helperList += macArgs
       // Offered whenever fast steps are on: Click & type can be switched on while the run works,
       // and the tool gate checks it on every call.

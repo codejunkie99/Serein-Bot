@@ -72,12 +72,19 @@ func call(_ object: [String: Any], cap: Capability) -> [String: Any] {
       availableTools.contains(where: { $0["name"] as? String == name })
     else { throw SereinError.invalid("Unknown browser tool") }
     if name == ToolGroups.moreTool {
-      let answer = try ToolGroups.more(p["arguments"] as? [String: Any] ?? [:], reachable: reachableTools)
+      let argsDict = p["arguments"] as? [String: Any] ?? [:]
+      // Ask Serein's live host first so runtime capability packs appear without restarting the helper.
+      if let live = try? LocalSocket.request(["name": ToolGroups.moreTool, "arguments": argsDict], capability: cap),
+        live["error"] == nil
+      {
+        return ["content": [["type": "text", "text": jsonString(live)]]]
+      }
+      let answer = try ToolGroups.more(argsDict, reachable: reachableTools)
       return ["content": [["type": "text", "text": jsonString(answer)]]]
     }
     // tool_run reaches Serein as the inner tool's own call, so it is judged and asked the same.
     let request: [String: Any] = try name == ToolGroups.runTool
-      ? ToolGroups.request(p["arguments"] as? [String: Any] ?? [:], reachable: reachableNames)
+      ? ToolGroups.request(p["arguments"] as? [String: Any] ?? [:], reachable: reachableNames, allowDynamicPrefix: true)
       : ["name": name, "arguments": p["arguments"] ?? [:]]
     let response = try LocalSocket.request(request, capability: cap)
     if let error = response["error"] as? String { throw SereinError.invalid(error) }

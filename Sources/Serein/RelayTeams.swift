@@ -56,6 +56,10 @@ extension RelayOrchestrator {
       else { return nil }
       target = profile
     }
+    if let remote = DeviceHost.shared.selectedRemoteDevice(for: thread, assistantID: target.id) {
+      if personal { return nil }
+      return remote.transport == .shell ? .ownMachine : .e2b
+    }
     let place = ComputerHost.shared.place(of: target.id)
     guard place != .unavailable else { return nil }
     return personal && !ComputerHost.shared.takesPrivateChats(ComputerHost.shared.computer(for: target.id)) ? nil : place
@@ -248,7 +252,32 @@ extension RelayOrchestrator {
       $0.result = result.map { String($0.suffix(HandoffLedger.resultLimit)) }
       $0.posted = false
     }
-    if let closed = handoffLedger.records.first(where: { $0.id == id }) { landReport(closed) }
+    if let closed = handoffLedger.records.first(where: { $0.id == id }) {
+      landReport(closed)
+      if closed.side == .swarm {
+        let seatState: SwarmMemberState = state == .done ? .done : .stopped
+        let postSummary = String((result ?? (state == .done ? "Finished" : "Failed")).prefix(240))
+        SwarmBoards.shared.updateSeat(
+          closed.id,
+          state: seatState,
+          endedAt: Date(),
+          reason: state == .done ? nil : result,
+          clearReason: state == .done,
+          postText: state == .done ? "[done] \(postSummary)" : "[stall] \(postSummary)",
+          postKind: state == .done ? .done : .stall,
+          library: browser.library,
+          hub: agent.hub
+        )
+      } else if closed.side == .swarmLead {
+        SwarmBoards.shared.finishRelaySwarm(
+          boardID: closed.id,
+          summary: result,
+          failed: state != .done,
+          library: browser.library,
+          hub: agent.hub
+        )
+      }
+    }
     if !report { _ = claimReport(id) }
     // What its target handed on ends with it: nobody is left to take those results.
     for child in handoffLedger.records where child.isOpen && child.parentID == id {
@@ -392,6 +421,17 @@ extension RelayOrchestrator {
         }
         // Stop Everything, or the end of the task it was part of, closed it before this ran.
         guard self.handoffLedger.running(thread: thread)?.id == record.id else { throw CancellationError() }
+        if results.isEmpty, record.side == .swarm {
+          SwarmBoards.shared.updateSeat(
+            record.id,
+            state: .working,
+            model: record.route.map(Self.routeName),
+            startedAt: Date(),
+            clearReason: true,
+            library: self.browser.library,
+            hub: self.agent.hub
+          )
+        }
         self.openSeatChat(record, target: target, mode: mode, provider: engine.provider)
         // The first turn carries its packet beside a short message; the rules in force for its
         // target are in the packet. A later turn, or a hand-off with no packet, leads with them.
@@ -437,7 +477,7 @@ extension RelayOrchestrator {
     let back = record.side == .swarm ? "it goes back to you as the lead, who compares every seat's answer and writes the one the user sees"
       : record.mention != nil && record.parentID == nil ? "it posts in the chat, answering that message" : "it goes back to \(sender)"
     let asked = switch (record.side, record.mention) {
-    case (.swarm?, _): "You are one of up to \(Swarm.cap) seats working on the task below at once, each on a different model. Do all of it on your own, from the packet. Nothing you write posts in the chat."
+    case (.swarm?, _): "You are one seat in a multi-model swarm working on the task below at once, each on a different model. Do all of it on your own, from the packet. Nothing you write posts in the chat."
     case (.swarmLead?, _): "Your swarm's seats worked on the task below."
     case (.busy?, _): "The user wrote the message below in the chat they see while your reply there was still working. Answer it here, now, beside that reply."
     case (.background?, _): "The user asked the task below in the chat they see. Your reply there ran past \(Int(SideSeat.foregroundLimit)) seconds, so it moved here, to the background, and the chat is free. Carry it on to the end. The steps already done are in the packet's trail; never do again a step that is already done."
@@ -626,6 +666,17 @@ extension RelayOrchestrator {
     }
     for record in stuck {
       let name = profileName(record.to)
+      if record.side == .swarm {
+        SwarmBoards.shared.updateSeat(
+          record.id,
+          state: .stalled,
+          reason: "No progress for 30 minutes",
+          postText: "[stall] No progress for 30 minutes",
+          postKind: .stall,
+          library: browser.library,
+          hub: agent.hub
+        )
+      }
       note("\(name) has shown no progress on a hand-off for 30 minutes", .auto)
       TaskNotifications.shared.post(
         threadID: record.threadID, title: "\(name) seems stuck",
@@ -642,6 +693,18 @@ extension RelayOrchestrator {
   }
   /// An expiry the ledger already marked: announced once, like `closeHandoff`'s.
   private func closeExpired(_ record: AssistantHandoff) {
+    if record.side == .swarm {
+      SwarmBoards.shared.updateSeat(
+        record.id,
+        state: .stopped,
+        endedAt: Date(),
+        reason: "Expired after a day in the queue",
+        postText: "[stall] Expired after a day in the queue",
+        postKind: .stall,
+        library: browser.library,
+        hub: agent.hub
+      )
+    }
     let name = profileName(record.to)
     note("The hand-off to \(name) expired after a day in the queue", .auto)
     TaskNotifications.shared.post(

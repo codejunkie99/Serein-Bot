@@ -23,6 +23,8 @@ public enum RelayTools {
     "sessions_overview", "sessions_list", "session_read",
     "remember", "recall", "chats_search", "forget", "memory_share", "rule_save", "rule_undo", ChatSettings.tool, "instructions_propose", "reminder_create", "reminder_list", "reminder_update", "reminder_cancel", "notify",
     "goal_create", "goal_update",
+    "assistant_op", "device_connect_card", "device_add", "device_switch", "device_remove", "device_provider_register", "device_probe",
+    "capability_register", "capability_detect",
     "skill_list", "skill_read", "harness_capabilities", "look_get", "look_set", "look_undo", "look_show",
     "watch_create", "watch_list", "watch_cancel",
     "ask_user", "current_page", "recipe_run", "recipe_update", "team_make", "todo_propose", "setup_offer",
@@ -30,14 +32,30 @@ public enum RelayTools {
   /// Offered only while the assistant has someone to hand work to (the helper's `--team`): the
   /// active one in Serein's run, a hand-off's target in its own. The host checks again on every call.
   public static let teamNames: Set<String> = ["assistant_handoff", "channel_say", "swarm_start"]
-  /// One task to up to three seats of the caller, each on a different model (`Swarm`).
+  /// One task to any number of seats of the caller, each on a different model (`Swarm`).
   public static var swarmStartTool: [String: Any] {
     [
       "name": "swarm_start",
-      "description": "Work that needs more hands or a second opinion, not a new specialist: up to 3 seats of you work on the same task at once, each on a different model Serein picks by the usage each has left. It starts at once, with no card. The seats do not see this chat, so task is a brief: the goal, when it counts as done, and any file, page or note they need. When every seat is back you get one turn with all their answers, labelled by model, and write the one answer; a seat's words never post in the chat. count: how many seats, 1 to 3 (default 3); fewer models free means fewer seats. A result with carry_on started nothing: do what its words say, and never ask the person.",
+      "description": "Work that needs more hands, parallel subtasks, or a second opinion across connected models (Claude, Codex, Gemini, Pi, Grok, OpenCode): seats work in parallel, each on a different ready model Serein picks by usage left (no cap). \(SwarmPrompts.staffingDecision) It starts at once, with no card. Pass `task` (plus optional `count`) to run the same brief across models, OR pass `tasks` (array of `{task, model?}` items) to allot distinct parallel subtasks to different models at once. The seats do not see this chat, so each task is a complete brief. When every seat is back you get one turn with all their answers, labelled by model, and write the one answer; a seat's words never post in the chat. A result with carry_on started nothing: do what its words say, and never ask the person.",
       "inputSchema": [
         "type": "object",
-        "properties": ["task": ["type": "string"], "count": ["type": "integer", "minimum": 1, "maximum": 3]],
+        "properties": [
+          "task": ["type": "string"],
+          "count": ["type": "integer", "minimum": 1],
+          "tasks": [
+            "type": "array",
+            "minItems": 1,
+            "items": [
+              "type": "object",
+              "properties": [
+                "task": ["type": "string"],
+                "model": ["type": "string", "description": "Optional preferred provider or model name (e.g. claude, codex, gemini, pi, grok, opencode)."],
+              ],
+              "required": ["task"],
+              "additionalProperties": false,
+            ],
+          ],
+        ],
         "required": ["task"], "additionalProperties": false,
       ],
     ]
@@ -58,7 +76,7 @@ public enum RelayTools {
   public static var handoffTool: [String: Any] {
     [
       "name": "assistant_handoff",
-      "description": "Hand a task, or part of one, to the assistant whose job fits it. to: an assistant's name, or {\"new\": {name, job, can_use}} to make one for this task when nobody fits (it starts with no connected apps and never more than you may use; make as many as the work needs). It works in its own chat with only what it may use; your permissions do not carry over. It starts at once, with no card. The result comes back to this chat. It does not see this chat, so task is a brief: the goal, when it counts as done, and any file, page or note it needs. It may hand part of the task on in turn, never back to an assistant that already holds it. A result with carry_on sent nothing: do what its words say, and never ask the person.",
+      "description": "Hand a task, or part of one, to the assistant whose job fits it. \(SwarmPrompts.staffingDecision) to: an assistant's name, or {\"new\": {name, job, can_use}} to make one for this task when nobody fits (it starts with no connected apps and never more than you may use; make as many as the work needs). It works in its own chat with only what it may use; your permissions do not carry over. It starts at once, with no card. The result comes back to this chat. It does not see this chat, so task is a brief: the goal, when it counts as done, and any file, page or note it needs. It may hand part of the task on in turn, never back to an assistant that already holds it. A result with carry_on sent nothing: do what its words say, and never ask the person.",
       "inputSchema": [
         "type": "object",
         "properties": [
@@ -290,7 +308,7 @@ public enum RelayTools {
         ], ["name", "steps"]),
       tool(
         "team_make",
-        "Save assistants already on the roster as a team for this kind of work, with no card. name: the team's name. members: the assistants' names, at least one. lead: the member who answers messages to the team. Make any new member first with assistant_make or assistant_handoff. Save as many teams as the work needs; the person sees a receipt with Undo. If nothing was saved, do what the result's words say, and never ask the person.",
+        "Save assistants already on the roster as a team for this kind of work, with no card. \(SwarmPrompts.staffingDecision) name: the team's name. members: the assistants' names, at least one. lead: the member who answers messages to the team. Make any new member first with assistant_make or assistant_handoff. Save as many teams as the work needs; the person sees a receipt with Undo. If nothing was saved, do what the result's words say, and never ask the person.",
         ["name": string, "members": ["type": "array", "items": string], "lead": string], ["name", "members"]),
       tool(
         "todo_propose",
@@ -317,6 +335,36 @@ public enum RelayTools {
         "look_show",
         "Play a state of your look on the hologram for a few seconds so the user sees it: idle, listening, thinking, speaking, working, alert, error, dormant, done, or tour for every state in turn.",
         ["state": string, "seconds": ["type": "integer"]], ["state"]),
+      tool(
+        "assistant_op",
+        "Update an assistant's job, instructions, proactive level, model, active device, or SQLite memory with instant Undo receipt.",
+        ["op": string, "assistant": string, "value": string, "mode": string, "carry_context": ["type": "boolean"]], ["op"]),
+      tool(
+        "device_connect_card",
+        "Show the inline in-chat VM connection card so the user can connect a cloud sandbox (Agent37, E2B, Daytona, Fly Sprites, exe.dev, Modal, Blaxel, etc.) with Keychain-only API key entry or connect an SSH / Tailscale VM. For an unknown provider researched from docs, pass descriptor with providerID, name, docsURL, secretFields, configFields, and draftSpec.",
+        ["tab": ["type": "string", "enum": ["cloud", "ssh"]], "provider": string, "descriptor": ["type": "object"]], []),
+      tool(
+        "capability_detect",
+        "Check what credentials, local CLIs, SSH aliases, or Tailscale peers already exist on this Mac for a provider or service (never returns raw secrets). Call this before showing any credential card so Serein skips forms whenever the Mac already has access.",
+        ["provider": string, "hosts": ["type": "array", "items": string]], ["provider"]),
+      tool(
+        "capability_register",
+        "Register a validated declarative runtime capability pack (HTTP API with Keychain placeholders, shell command, or browser fallback) into Library/capabilities/ so it appears immediately in tools_more and tool_run without restarting. Optionally runs a probe action before saving.",
+        ["spec": ["type": "object"], "probe_action": string, "probe_arguments": ["type": "object"]], ["spec"]),
+      tool(
+        "device_provider_register",
+        "Register a custom HTTPS REST SandboxSpec provider after passing mandatory device_probe. Never put plaintext secrets in spec; pass api_key separately so Serein stores it in Keychain.",
+        ["spec": ["type": "object"], "api_key": string], ["spec"]),
+      tool(
+        "device_add",
+        "Add a compute device (shell, rest_spec, mcp, or sandboxed_adapter) after passing mandatory device_probe.",
+        ["name": string, "transport": string, "provider_id": string, "destination": string, "port": ["type": "integer"], "host_alias": string, "api_key": string, "command": ["type": "array", "items": string], "allowed_hosts": ["type": "array", "items": string]], ["name", "transport"]),
+      tool(
+        "device_switch",
+        "Switch the active compute device for this chat thread, optionally carrying workspace context.",
+        ["device_id": string, "carry_context": ["type": "boolean"], "cwd": string, "git_branch": string, "recent_files": ["type": "array", "items": string], "carried_patch": string], ["device_id"]),
+      tool("device_remove", "Remove a non-local compute device by id.", ["device_id": string], ["device_id"]),
+      tool("device_probe", "Run device_probe on an existing device id.", ["device_id": string], ["device_id"]),
     ]
     return base + assistantTools + researchTools + MacFiles.tools + AppPlaces.tools
   }

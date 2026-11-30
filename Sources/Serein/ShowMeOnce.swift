@@ -283,13 +283,13 @@ struct RecipeReviewSheet: View {
         }.buttonStyle(QuietButton()).help("Remove this step").accessibilityLabel("Remove step \(index + 1)")
       }
       if step.kind == .type || step.kind == .select {
-        Picker("Value for step \(index + 1)", selection: Binding(
-          get: { blanks[step.id] != nil },
-          set: { blanks[step.id] = $0 ? String((step.label.isEmpty ? "Value \(index + 1)" : step.label).prefix(40)) : nil })
-        ) {
-          Text("Same every time").tag(false)
-          Text("Ask each time").tag(true)
-        }.pickerStyle(.segmented).labelsHidden().frame(width: UIStyle.wide(260))
+        SereinSegmentedPicker(
+          "Value for step \(index + 1)",
+          selection: Binding(
+            get: { blanks[step.id] != nil },
+            set: { blanks[step.id] = $0 ? String((step.label.isEmpty ? "Value \(index + 1)" : step.label).prefix(40)) : nil }),
+          options: [(false, "Same every time"), (true, "Ask each time")]
+        ).frame(width: UIStyle.wide(260))
         if let blank = blanks[step.id] {
           TextField("Name of this value", text: Binding(get: { blank }, set: { blanks[step.id] = $0 }))
             .textFieldStyle(.serein).frame(width: UIStyle.wide(260))
@@ -307,6 +307,7 @@ struct RecipeSettings: View {
   @State private var open: Set<String> = []
   @State private var names: [String: String] = [:]
   @State private var error: String?
+  @State private var deletingRecipe: Recipe?
   @Environment(\.palette) var p
   var body: some View {
     SettingsGroup("Recipes") {
@@ -317,6 +318,18 @@ struct RecipeSettings: View {
       }
       if let error { Text(error).role(.meta).foregroundStyle(p.danger) }
       SettingsNote("Recipes stay on this Mac. Serein runs one only when you ask, in its own tabs, after you say yes, and asks before every send, submit, payment or deletion on every run.")
+    }
+    .sereinConfirm(
+      "Delete the recipe “\(deletingRecipe?.name ?? "")”?",
+      isPresented: Binding(get: { deletingRecipe != nil }, set: { if !$0 { deletingRecipe = nil } }),
+      message: "Its file is removed from this Mac.",
+      confirmTitle: "Delete",
+      destructive: true
+    ) {
+      if let recipe = deletingRecipe {
+        do { try book.delete(recipe) } catch { self.error = error.localizedDescription }
+      }
+      deletingRecipe = nil
     }
   }
 
@@ -362,13 +375,6 @@ struct RecipeSettings: View {
   }
 
   @MainActor private func delete(_ recipe: Recipe) {
-    let alert = NSAlert()
-    alert.messageText = "Delete the recipe “\(recipe.name)”?"
-    alert.informativeText = "Its file is removed from this Mac."
-    alert.addButton(withTitle: "Delete")
-    alert.addButton(withTitle: "Cancel")
-    alert.cancelByDefault()
-    guard alert.runModal() == .alertFirstButtonReturn else { return }
-    do { try book.delete(recipe) } catch { self.error = error.localizedDescription }
+    deletingRecipe = recipe
   }
 }

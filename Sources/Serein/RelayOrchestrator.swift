@@ -1459,6 +1459,33 @@ import SereinCore
     // person's own words otherwise count toward a routine offer (RelayRoutineOffers.swift).
     if userMessage, attachments.isEmpty, RoutineOffers.stopsSuggestions(prompt), stopSuggestingRoutines(prompt) { return false }
     if userMessage { noteRoutineRequest(prompt) }
+    // If startup CLI probing is still running, wait for it before holding as `.noAI` or sending.
+    if SereinSurface.checking(agent) {
+      let capturedPrompt = prompt
+      let capturedAttachments = attachments
+      let capturedTrail = trail
+      let capturedInterrupt = interrupt
+      let capturedPage = page
+      let capturedInWindow = inWindow
+      let capturedUserMessage = userMessage
+      let capturedLimitRetry = limitRetry
+      let capturedRequest = request
+      Task { @MainActor [weak self] in
+        await HarnessRegistry.shared.waitForStartupProbe()
+        guard let self else { return }
+        _ = self.ask(
+          capturedPrompt,
+          attachments: capturedAttachments,
+          trail: capturedTrail,
+          interrupt: capturedInterrupt,
+          page: capturedPage,
+          inWindow: capturedInWindow,
+          userMessage: capturedUserMessage,
+          limitRetry: capturedLimitRetry,
+          request: capturedRequest)
+      }
+      return true
+    }
     // No AI app, or offline: the message is held, never lost (F10, F12). A request going again
     // keeps its id, so the journal still knows its steps when it leaves the hold.
     if let reason = HeldMessage.reason(connected: SereinSurface.connected(agent), online: networkOnline()) {

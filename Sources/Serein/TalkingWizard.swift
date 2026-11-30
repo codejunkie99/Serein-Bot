@@ -20,7 +20,6 @@ struct TalkingWizard: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      Text("Runs on this Mac with Apple Speech. There is no speech model to download.").role(.meta)
       HStack(spacing: 8) {
         ForEach(0..<3, id: \.self) { i in
           Capsule().fill(i <= stage ? p.accent : p.track).frame(height: 3)
@@ -42,8 +41,7 @@ struct TalkingWizard: View {
   private var microphone: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text("1. Microphone").role(.section)
-      Text("Say anything. The bar should move. Serein only measures loudness here; nothing is recognized or saved.")
-        .role(.meta)
+      Text("Say anything to test level.").role(.meta)
       HStack(spacing: 12) {
         Button(meter.running ? "Stop test" : "Test microphone") { meter.toggle() }
           .buttonStyle(QuietButton())
@@ -69,22 +67,17 @@ struct TalkingWizard: View {
   private var keyChoice: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text("2. Choose the key").role(.section)
-      Text("Hold it while Serein is in front, speak, and let go.").role(.meta)
-      Picker("Key", selection: $keyName) {
-        ForEach(TalkKey.allCases) { Text($0.title).tag($0.rawValue) }
-      }.fixedSize()
+      SettingsPopUp("Key", selection: $keyName, choices: TalkKey.allCases.map { SettingsChoice(value: $0.rawValue, label: $0.title) })
       if let warning = GlobeConflict.warning(for: key, usage: usage) {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
           InterfaceIcon(systemName: "exclamationmark.triangle", size: 13).foregroundStyle(p.warning)
           Text(warning).foregroundStyle(p.warning).fixedSize(horizontal: false, vertical: true)
           Spacer()
-          Button("Check again") { usage = GlobeConflict.current() }
+          Button("Check again") { usage = GlobeConflict.current() }.buttonStyle(QuietButton())
         }.font(UIStyle.meta)
-      } else if key == .fn {
-        Text("The Globe key does nothing else on this Mac, so there is no conflict.").role(.meta)
       }
       HStack {
-        Button("Back") { stage = 0 }
+        Button("Back") { stage = 0 }.buttonStyle(QuietButton())
         Spacer()
         Button("Next") { stage = 2 }.buttonStyle(PrimaryButton())
       }
@@ -94,7 +87,6 @@ struct TalkingWizard: View {
   private var tryIt: some View {
     VStack(alignment: .leading, spacing: 12) {
       Text("3. Try it").role(.section)
-      Text("Choose Start, read this sentence aloud, then choose Stop.").role(.meta)
       Text("“\(sample)”").role(.reading).padding(12).frame(maxWidth: .infinity, alignment: .leading)
         .background(p.card, in: RoundedRectangle(cornerRadius: UIStyle.controlRadius))
       HStack(spacing: 12) {
@@ -114,7 +106,7 @@ struct TalkingWizard: View {
       if finished {
         HStack(spacing: 6) {
           InterfaceIcon(systemName: "checkmark.circle.fill", size: 13).foregroundStyle(p.success)
-          Text("Talking is on. Hold \(key.title) in any field while Serein is in front.").role(.meta)
+          Text("Ready. Hold \(key.title) to talk.").role(.meta)
         }
       }
       HStack {

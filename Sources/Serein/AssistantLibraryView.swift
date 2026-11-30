@@ -146,26 +146,29 @@ struct AssistantLibraryView: View {
   /// Date, Type and Assistant, as chips that open their choices.
   private var filters: some View {
     HStack(spacing: 8) {
-      Menu {
-        ForEach(Span.allCases) { option in Button(option.title) { span = option } }
+      SereinMenuButton("Date, \(span.title)") {
+        Span.allCases.map { option in
+          SereinMenuItem.action(option.title, checked: span == option) { span = option }
+        }
       } label: {
         chip("calendar", span == .any ? "Date" : span.title)
-      }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .accessibilityLabel("Date, \(span.title)")
-      Menu {
-        Button("All") { kind = nil }
-        ForEach(LibraryKind.allCases, id: \.self) { option in Button(option.title) { kind = option } }
+      }
+      SereinMenuButton("Type, \(kind?.title ?? "all")") {
+        [SereinMenuItem.action("All", checked: kind == nil) { kind = nil }]
+          + LibraryKind.allCases.map { option in
+            SereinMenuItem.action(option.title, checked: kind == option) { kind = option }
+          }
       } label: {
         chip("square.grid.2x2", kind?.title ?? "Type")
-      }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .accessibilityLabel("Type, \(kind?.title ?? "all")")
-      Menu {
-        Button("Anyone") { assistant = nil }
-        ForEach(relay.team.profiles) { profile in Button(profile.name) { assistant = profile.id } }
+      }
+      SereinMenuButton("Assistant, \(assistant.map { ownerName($0) } ?? "anyone")") {
+        [SereinMenuItem.action("Anyone", checked: assistant == nil) { assistant = nil }]
+          + relay.team.profiles.map { profile in
+            SereinMenuItem.action(profile.name, checked: assistant == profile.id) { assistant = profile.id }
+          }
       } label: {
         chip("person.2", assistant.map { ownerName($0) } ?? "Assistant")
-      }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .accessibilityLabel("Assistant, \(assistant.map { ownerName($0) } ?? "anyone")")
+      }
       Spacer(minLength: 0)
     }
   }

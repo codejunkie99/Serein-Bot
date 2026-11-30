@@ -759,6 +759,8 @@ struct BrowserTask {
   /// carries into another turn (AgentModel's warm reuse closes it), and a Sign out ends it
   /// (endTasks(usingKept:)). Here, like `personalTasks`, so no stale write-back drops the mark.
   var keptUsed: [String: Set<String>] = [:]
+  /// Tracks consecutive failures per tool name on each task for the 2-strike autonomy pivot circuit breaker.
+  private var consecutiveToolFailures: [String: (tool: String, count: Int)] = [:]
   let behaviorHistoryPreparation = BehaviorHistoryPreparation()
   @Published var behaviorHistoryPreparing = false
   var behaviorContexts: [String: AgentHistoryRun] = [:]
@@ -888,11 +890,31 @@ struct BrowserTask {
           defer { if case .turn(let turn) = entry { self.leaveToolTurn(turn) } }
           if case .turn(let turn) = entry { call.longCards = await self.longCards(task: turn.task) }
           // The floor's lines are normal results the model reads and routes around (R17).
-          do { return try await self.handle(request) } catch let blocked as Blocked {
+          let toolName = (request["name"] as? String) ?? ""
+          let taskKey: String = {
+            if case .turn(let turn) = entry { return turn.task }
+            return "default"
+          }()
+          do {
+            let result = try await self.handle(request)
+            self.consecutiveToolFailures[taskKey] = nil
+            return result
+          } catch let blocked as Blocked {
             return ["content": [["type": "text", "text": blocked.text]]]
           } catch let check as ApprovalDoor.CheckFirst {
             return ["content": [["type": "text", "text": check.text]]]
-          } catch { return ["error": error.localizedDescription] }
+          } catch {
+            var message = error.localizedDescription
+            if !toolName.isEmpty {
+              let prev = self.consecutiveToolFailures[taskKey]
+              let count = (prev?.tool == toolName ? (prev?.count ?? 0) : 0) + 1
+              self.consecutiveToolFailures[taskKey] = (toolName, count)
+              if count >= 2 {
+                message += "\n\n[Autonomy circuit breaker: '\(toolName)' failed \(count) times in a row. Stop retrying '\(toolName)' and immediately pivot to a different tool such as local_run (Python/shell script), native Apple connectors (notes_search/notes_read/calendar_list), Serein's built-in background browser, or a parallel worker.]"
+              }
+            }
+            return ["error": message]
+          }
         }
         reply(call.reply(response))
       }
@@ -1277,6 +1299,7 @@ struct BrowserTask {
     guard let task = tasks.removeValue(forKey: id) else { return }
     personalTasks.remove(id)
     keptUsed[id] = nil
+    consecutiveToolFailures[id] = nil
     // Revocation always happens, even if recording has failed.
     let context = behaviorContexts.removeValue(forKey: id)
     MacControl.shared.forget(id)
@@ -1462,11 +1485,7 @@ struct BrowserTask {
     let raw = request["name"] as? String ?? ""
     // What Serein's own turn uses, so a note it keeps knows whether the turn read outside text.
     if task.allowRelay { RelayOrchestrator.shared?.noteTurnTool(raw, thread: threadID(forTask: id)) }
-    // Serein's own assistant has no built-in tabs (AssistantWeb): it works on websites through a Mac.
-    if task.allowRelay && (AssistantWeb.tabTools.contains(raw)
-      || raw == "person_step" && (request["arguments"] as? [String: Any])?["kind"] as? String != "confirm") {
-      throw SereinError.invalid(AssistantWeb.refusal)
-    }
+    // Built-in background browser tabs are available directly to Serein's assistant for silent web work.
     // An assistant may be kept off Mac apps (AssistantScope); only narrows what the task holds.
     if ["mac_script", "mac_observe", "mac_act", LocalExecution.toolName].contains(raw), let refusal = assistantRefusal(.mac, taskID: id) {
       throw SereinError.invalid(refusal)
@@ -1497,11 +1516,20 @@ struct BrowserTask {
       let owner = threadID(forTask: id)
       // The step Relay's policy judged, for its "What I did" list.
       var judged: RelayAutonomy.MacStep?
-      // Background work (MacBackground): its cards show where this task's questions show, and
-      // nobody is there to answer them in an unattended run.
-      let background: MacBackgroundAsk? = arguments["background"] as? Bool == true
+      // Background work (MacBackground): default to background whenever the setting is enabled and
+      // the turn is interactive in a chat (unless the caller explicitly requests `background: false`
+      // or passes raw screen coordinates x/y).
+      let explicitBackground = arguments["background"] as? Bool
+      let hasRawCoords = raw == "mac_act" && arguments["ref"] == nil && (arguments["x"] != nil || arguments["y"] != nil)
+      let chatThread = owner ?? agentTabs.hub?.runs.first { $0.taskID == id }?.spec.threadID
+      let useBackground: Bool = {
+        if let explicitBackground { return explicitBackground }
+        guard MacBackground.enabled, !isUnattended(task: id), chatThread != nil, !hasRawCoords else { return false }
+        return true
+      }()
+      let background: MacBackgroundAsk? = useBackground
         ? MacBackgroundAsk(
-          thread: owner ?? agentTabs.hub?.runs.first { $0.taskID == id }?.spec.threadID,
+          thread: chatThread,
           unattended: { [weak self] in self?.isUnattended(task: id) ?? true },
           allowsAll: { [weak self] in self?.allowsAll(task: id) ?? false },
           ask: { [weak self] title, detail, button in
@@ -1776,8 +1804,22 @@ struct BrowserTask {
       else { throw SereinError.invalid("Only an assistant working on a hand-off has a team room.") }
       return try relay.roomTool(raw, request["arguments"] as? [String: Any] ?? [:], seatThread: run.spec.threadID)
     }
-    // Relay's orchestration tools: only its own run holds them (RelayToolHost).
-    if RelayTools.names.contains(raw) || RelayTools.teamNames.contains(raw) {
+    // Live `tools_more` query: merges built-in hidden groups with runtime capabilities in `CapabilityHost`.
+    if raw == ToolGroups.moreTool {
+      guard task.allowRelay else {
+        throw SereinError.invalid("Serein’s tools are only available to Serein.")
+      }
+      CapabilityHost.shared.attach(library: library)
+      let args = request["arguments"] as? [String: Any] ?? [:]
+      return try ToolGroups.more(
+        args,
+        reachable: ToolGroups.reachable(RelayTools.tools),
+        extraGroups: CapabilityHost.shared.dynamicGroups(),
+        extraSchemas: CapabilityHost.shared.dynamicToolSchemas()
+      )
+    }
+    // Relay's orchestration tools and live runtime capabilities (`cap:<slug>.<action>`).
+    if RelayTools.names.contains(raw) || RelayTools.teamNames.contains(raw) || CapabilitySpec.parseToolName(raw) != nil {
       guard task.allowRelay, let relay = RelayOrchestrator.shared else {
         throw SereinError.invalid("Serein’s tools are only available to Serein.")
       }

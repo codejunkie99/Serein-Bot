@@ -274,29 +274,132 @@ private struct InspectorLabel: View {
   }
 }
 
-/// Details: the assistant's own page from Settings › Assistants under the pane's header (so
-/// without its own): AI app and model, What it does, Apps, Routines, Memory and the rest. A row's
-/// sub-page opens here with a back link; a link to another Settings page opens Settings.
+/// Details: compact read-only status (Model, Device, Speaks first, Stop) and collapsible
+/// "Learned & rules" list from MemoryStore with 1-click Forget/Undo.
 private struct InspectorSettings: View {
   @ObservedObject var relay: RelayOrchestrator
   let profile: RelayProfile
-  @State private var sub: [String] = []
+  @State private var memory: AssistantSettingsMemory?
+  @State private var learnedOpen = true
+  @State private var generation = 0
+  @State private var lastForgottenText: String?
+  @Environment(\.palette) var p
+
+  private var engineLabel: String {
+    let engine = relay.assistantEngine(profile)
+    return engine.model.isEmpty ? engine.provider.name : "\(engine.provider.name) · \(engine.model)"
+  }
+  private var deviceLabel: String {
+    let stored = GateSettings.shared.string(forKey: RelayOrchestrator.assistantDeviceKey(profile.id)) ?? ""
+    return stored.isEmpty ? "This Mac" : stored
+  }
+
   var body: some View {
-    VStack(alignment: .leading, spacing: 12) {
-      if !sub.isEmpty { SettingsBackLink(title: profile.name) { sub.removeLast() } }
-      AssistantSettingsPage(relay: relay, profileID: profile.id, header: false)
-    }
-    .environment(\.settingsNavigation, SettingsNavigation(
-      path: [profile.id] + sub,
-      push: { sub.append($0) },
-      pop: { _ = sub.popLast() },
-      go: { path in
-        if path.first == profile.id {
-          sub = Array(path.dropFirst())
-        } else {
-          RelayController.shared?.openSettings(SettingsCategory.request("Relay", path: path))
+    VStack(alignment: .leading, spacing: 18) {
+      InspectorSection(title: "Status") {
+        readoutRow("State", value: relay.working ? "Working" : "Ready") {
+          if relay.working {
+            Button("Stop") { relay.stopEverything(pause: false) }
+              .buttonStyle(QuietButton())
+              .accessibilityLabel("Stop \(profile.name)")
+          }
         }
-      }))
+        readoutRow("Model", value: engineLabel)
+        readoutRow("Device", value: deviceLabel)
+        readoutRow("Speaks first", value: relay.speaksFirst(profile).title)
+      }
+      learnedSection
+    }
+    .task(id: generation) {
+      memory = await relay.settingsMemory(of: profile.id)
+    }
+    .onReceive(NotificationCenter.default.publisher(for: AssistantSettingsMemory.changed)) { _ in
+      generation += 1
+    }
+  }
+
+  private var learnedSection: some View {
+    let items = memory?.notes ?? []
+    return VStack(alignment: .leading, spacing: 10) {
+      HStack(spacing: 6) {
+        Button {
+          learnedOpen.toggle()
+        } label: {
+          HStack(spacing: 6) {
+            InterfaceIcon(systemName: learnedOpen ? "chevron.down" : "chevron.right", size: 10)
+              .foregroundStyle(p.secondary)
+            Text("Learned & rules").font(UIStyle.font(13)).tracking(0.195).foregroundStyle(p.secondary)
+            if !items.isEmpty {
+              Text("\(items.count)").font(UIStyle.font(12)).foregroundStyle(p.faint)
+            }
+          }
+        }
+        .buttonStyle(.pressable)
+        Spacer()
+        if let lastForgottenText {
+          Button("Undo") {
+            self.lastForgottenText = nil
+            if let id = ToastCenter.shared.queue.items.last?.id {
+              ToastCenter.shared.perform(id)
+            }
+            generation += 1
+          }
+          .buttonStyle(QuietButton())
+          .help("Restore “\(String(lastForgottenText.prefix(40)))”")
+        }
+      }
+      .padding(.horizontal, 12)
+      if learnedOpen {
+        VStack(alignment: .leading, spacing: 0) {
+          if items.isEmpty {
+            Text("Nothing learned yet.")
+              .font(UIStyle.font(13)).foregroundStyle(p.faint)
+              .padding(.horizontal, 8).padding(.vertical, 10)
+          } else {
+            ForEach(items) { record in
+              HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 2) {
+                  Text(verbatim: record.text)
+                    .font(UIStyle.font(13)).foregroundStyle(p.ink)
+                    .lineLimit(2).truncationMode(.tail)
+                  if record.kind == .rule {
+                    Text("Rule").font(UIStyle.font(11)).foregroundStyle(p.faint)
+                  }
+                }
+                Spacer(minLength: 6)
+                Button("Forget") {
+                  let text = record.text
+                  let id = record.id
+                  Task { @MainActor in
+                    if await relay.forgetFromSettings(id) {
+                      lastForgottenText = text
+                    }
+                    generation += 1
+                  }
+                }
+                .buttonStyle(QuietButton())
+                .accessibilityLabel("Forget \(record.text)")
+              }
+              .padding(.horizontal, 8).padding(.vertical, 6)
+            }
+          }
+        }
+        .padding(4)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(p.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(p.hairline, lineWidth: UIStyle.hairline))
+      }
+    }
+  }
+
+  private func readoutRow<Trailing: View>(_ title: String, value: String, @ViewBuilder trailing: () -> Trailing = { EmptyView() }) -> some View {
+    HStack(spacing: 8) {
+      Text(title).font(UIStyle.font(13)).foregroundStyle(p.secondary)
+      Spacer(minLength: 8)
+      Text(verbatim: value).font(UIStyle.font(13)).foregroundStyle(p.ink).lineLimit(1).truncationMode(.tail)
+      trailing()
+    }
+    .padding(.horizontal, 8).padding(.vertical, 5)
   }
 }
 

@@ -4,7 +4,7 @@ import SereinCore
 /// Sample views for `--ui-serein-ui <name>` and the checks, written as the JSON a model sends, so
 /// each one goes through `UITree.parse` like a real `ui_show` call.
 enum UITreeSamples {
-  static let names: [String] = ["queue", "trip", "week"]
+  static let names: [String] = ["queue", "trip", "week", "connect"]
 
   static func tree(_ name: String) -> UITree? {
     guard let json = source[name], let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any],
@@ -16,11 +16,12 @@ enum UITreeSamples {
     switch name {
     case "trip": return "How is the Lisbon budget looking?"
     case "week": return "How did my week go?"
+    case "connect": return "Connect my RunPod account and show my GPUs"
     default: return "What are my agents doing?"
     }
   }
 
-  static let source: [String: String] = ["queue": queue(), "queue-paused": queue(paused: true), "trip": trip, "week": week]
+  static let source: [String: String] = ["queue": queue(), "queue-paused": queue(paused: true), "trip": trip, "week": week, "connect": connect]
   /// The view a sample's answer draws after a press, and that answer's words (`--ui-serein-ui-pressed`).
   static func after(_ name: String) -> (tree: UITree, words: String)? {
     guard name == "queue", let tree = tree("queue-paused") else { return nil }
@@ -147,6 +148,18 @@ enum UITreeSamples {
           ]}
         ]}
       ]}
+    ]}
+    """
+
+  private static let connect: String = """
+    {"title": "Connect RunPod", "blocks": [
+      {"type": "row", "children": [
+        {"type": "badge", "text": "docs.runpod.io", "tone": "neutral"},
+        {"type": "badge", "text": "HTTPS API", "tone": "success", "dot": true}
+      ]},
+      {"type": "secret", "label": "RunPod API Key", "hosts": ["api.runpod.io"], "placeholder": "rp_live_...", "secretID": "runpod-api-key"},
+      {"type": "choice", "label": "Region", "options": ["US-TX-3", "EU-RO-1", "CA-MTL-1"], "selected": "US-TX-3"},
+      {"type": "button", "label": "Connect and verify", "style": "primary"}
     ]}
     """
 }

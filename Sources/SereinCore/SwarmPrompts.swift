@@ -12,9 +12,14 @@ public enum SwarmPrompts {
   public static let person =
     "When you tell the person what happened, use plain words. Say what changed and where. Do not ask them anything; pick the safest reasonable choice yourself and say which one you picked."
 
+  /// How the lead decides how many bots to use from existing assistants vs. creating new ones.
+  public static let staffingDecision =
+    "There is no cap on bots, teams, or swarm seats. Before starting a swarm or handing off work, decide how many independent parts the task needs and inspect existing assistants' names and job descriptions: reuse every existing assistant whose description matches a part, and create new assistants for every part that no existing assistant's description matches."
+
   /// The peer_swarm tool text: what the lead reads before it decides to swarm.
   public static let swarmTool = """
     Start a swarm. Several agents work on one goal at once, each on its own slice, and you get one combined report. \
+    \(staffingDecision) \
     Swarm when the work splits into parts that do not wait on each other, such as separate folders, modules or questions. \
     Do the work yourself when it is small or when each step needs the one before it. \
     Give each part one worker, as many workers as there are parts; there is no limit. \

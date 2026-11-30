@@ -8,7 +8,7 @@ import SwiftUI
 /// (`serein.darkPages`).
 struct AppearanceRows: View {
   var body: some View {
-    SettingsListRow(name: "Theme", status: "System follows your Mac", expandable: false) {
+    SettingsListRow(name: "Theme", status: "", expandable: false) {
       SettingsGlyphTile(systemName: "circle.lefthalf.filled")
     } trailing: {
       AppearancePicker()
@@ -17,7 +17,7 @@ struct AppearanceRows: View {
     } details: {
       EmptyView()
     }
-    SettingsListRow(name: "Text size", status: "Everything in Serein", expandable: false) {
+    SettingsListRow(name: "Text size", status: "", expandable: false) {
       SettingsGlyphTile(systemName: "textformat.size")
     } trailing: {
       TextSizeSlider()
@@ -34,7 +34,7 @@ struct DarkenPagesRow: View {
   @AppStorage("serein.darkPages") private var darkPages = true
   var body: some View {
     SettingsSwitchRow(
-      title: "Darken pages a task shows you", answer: "Only while Serein is dark",
+      title: "Darken pages a task shows you", answer: "",
       isOn: Binding(get: { darkPages }, set: { on in
         darkPages = on
         NotificationCenter.default.post(name: Notification.Name("SereinDarkPagesChanged"), object: nil)
@@ -51,7 +51,7 @@ struct DarkenPagesRow: View {
 struct SereinLookPage: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
-      SettingsPageHeader("Serein's look", sentence: "The hologram in every state, the look Serein wears, and who may change it.")
+      SettingsPageHeader("Serein's look")
       if let controller = RelayController.shared {
         RelayLookSettings(relay: controller.relay, controller: controller)
       } else {

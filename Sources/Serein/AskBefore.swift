@@ -11,6 +11,8 @@ import SwiftUI
 struct AskBeforeControl: View {
   @ObservedObject var relay: RelayOrchestrator
   let controller: RelayController
+  @State private var showActions = false
+  @Environment(\.palette) private var p
 
   var body: some View {
     let level: ApprovalLevel = relay.level
@@ -20,12 +22,20 @@ struct AskBeforeControl: View {
         selection: Binding(get: { relay.level }, set: { controller.setLevel($0) }))
       Group {
         Text(level.note).role(.meta).fixedSize(horizontal: false, vertical: true)
-        AutonomyDialGroups(level: level)
+        HStack(spacing: 6) {
+          DisclosureChevron(open: $showActions, name: "actions")
+          Button { showActions.toggle() } label: {
+            Text(showActions ? "Hide actions" : "Show actions")
+              .font(UIStyle.meta).foregroundStyle(p.secondary)
+          }.buttonStyle(.pressable)
+        }
+        if showActions {
+          AutonomyDialGroups(level: level)
+        }
       }
       // The stops' pill glides; the actions change places at once (layout never animates).
       .transaction { $0.animation = nil }
       StandingYesList(relay: relay)
-      SiteRuleRows()
     }
     .onChange(of: relay.level) { AccessibilityNotification.Announcement(AutonomyDial.announcement(at: relay.level)).post() }
   }
@@ -77,33 +87,6 @@ private struct AutonomyDialGroups: View {
       .help(locked ? "The same at every level." : action.risk.why)
       .accessibilityElement(children: .ignore)
       .accessibilityLabel(action.title + ", " + action.risk.word + (locked ? ", the same at every level" : ""))
-  }
-}
-
-/// The sites with a rule of their own (Ask every step or Never), each with Remove, as Settings ›
-/// Privacy › Sites Serein treats differently removes it. Rules are added there.
-private struct SiteRuleRows: View {
-  @ObservedObject private var gates = GateWatch.shared
-  @Environment(\.palette) private var p
-  var body: some View {
-    let rules: [String: SiteRule] = SiteRules.all()
-    if !rules.isEmpty {
-      VStack(alignment: .leading, spacing: 8) {
-        Text("Sites with their own rule").role(.meta).accessibilityAddTraits(.isHeader)
-        ForEach(rules.keys.sorted(), id: \.self) { site in
-          HStack(spacing: 8) {
-            Text(site + " · " + (rules[site] ?? .normal).label).font(UIStyle.body).foregroundStyle(p.ink)
-              .lineLimit(1).truncationMode(.middle)
-            Spacer(minLength: 8)
-            Button("Remove") {
-              SiteRules.set(.normal, for: site)
-              SereinPageChip.shared.refresh()
-            }.buttonStyle(QuietButton())
-              .accessibilityLabel("Remove the rule for \(site)")
-          }
-        }
-      }
-    }
   }
 }
 
@@ -623,13 +606,14 @@ struct TeamProposalCard: View {
       if !stale {
         HStack(spacing: 4) {
           Text("Lead:").font(UIStyle.meta).foregroundStyle(p.secondary)
-          Menu {
-            Button("No lead") { setLead(nil) }
-            ForEach(proposal.members.map(\.name), id: \.self) { name in Button(name) { setLead(name) } }
+          SereinMenuButton("Lead: \(proposal.lead ?? "none")", help: "Who answers a message posted to the team") {
+            [SereinMenuItem.action("No lead", checked: proposal.lead == nil) { setLead(nil) }]
+              + proposal.members.map(\.name).map { name in
+                SereinMenuItem.action(name, checked: proposal.lead == name) { setLead(name) }
+              }
           } label: {
             Text(proposal.lead ?? "No lead").font(UIStyle.meta).foregroundStyle(p.ink)
-          }.menuStyle(.borderlessButton).fixedSize().help("Who answers a message posted to the team")
-            .accessibilityLabel("Lead: \(proposal.lead ?? "none")")
+          }
         }.padding(.top, 4)
       }
       if stale {

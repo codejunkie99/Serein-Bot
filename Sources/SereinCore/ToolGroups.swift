@@ -10,6 +10,11 @@ public enum ToolGroups {
     public let id: String
     public let line: String
     public let tools: [String]
+    public init(id: String, line: String, tools: [String]) {
+      self.id = id
+      self.line = line
+      self.tools = tools
+    }
   }
   public static let moreTool = "tools_more"
   public static let runTool = "tool_run"
@@ -53,9 +58,9 @@ public enum ToolGroups {
       [
         "name": moreTool,
         "description":
-          "More of Serein's tools, kept out of this list until needed. Without group: each group in one line with its tool names. With group: those tools' full schemas. Run one with tool_run.",
+          "More of Serein's tools, including built-in groups (\(groups.map(\.id).joined(separator: ", "))) and any runtime capability packs (cap:<slug>) registered in Library/capabilities/. Without group: each group in one line with its tool names. With group: those tools' full schemas. Run one with tool_run.",
         "inputSchema": [
-          "type": "object", "properties": ["group": ["type": "string", "enum": groups.map(\.id)]],
+          "type": "object", "properties": ["group": ["type": "string"]],
           "required": [], "additionalProperties": false,
         ],
         "annotations": ["readOnlyHint": true],
@@ -72,26 +77,40 @@ public enum ToolGroups {
     ]
   }
 
-  /// `tools_more`'s answer, from the tools this turn may reach.
-  public static func more(_ arguments: [String: Any], reachable: [[String: Any]]) throws -> [String: Any] {
-    let offered = Set(reachable.map(name))
+  /// `tools_more`'s answer, from the tools this turn may reach plus any live runtime packs.
+  public static func more(
+    _ arguments: [String: Any],
+    reachable: [[String: Any]],
+    extraGroups: [Group] = [],
+    extraSchemas: [[String: Any]] = []
+  ) throws -> [String: Any] {
+    let allReachable = reachable + extraSchemas
+    let offered = Set(allReachable.map(name))
+    let allGroups = groups + extraGroups
     let id = (arguments["group"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
     guard !id.isEmpty else {
-      let listed = groups.filter { !offered.isDisjoint(with: $0.tools) }.map { group -> [String: Any] in
+      let listed = allGroups.filter { !offered.isDisjoint(with: $0.tools) }.map { group -> [String: Any] in
         ["group": group.id, "about": group.line, "tools": group.tools.filter(offered.contains)]
       }
       return ["groups": listed, "note": "Call tools_more with a group for its tools' schemas, then tool_run with name and arguments."]
     }
-    guard let group = groups.first(where: { $0.id == id }) else {
+    guard let group = allGroups.first(where: { $0.id == id }) else {
       throw SereinError.invalid("No group by that name. Call tools_more without a group to list them.")
     }
-    return ["group": group.id, "tools": reachable.filter { group.tools.contains(name($0)) }, "note": "Run one with tool_run."]
+    return ["group": group.id, "tools": allReachable.filter { group.tools.contains(name($0)) }, "note": "Run one with tool_run."]
   }
 
   /// The request Serein receives for a `tool_run` call: the inner tool's own name and arguments,
-  /// exactly as a direct call sends them. Only a tool of a group this turn holds.
-  public static func request(_ arguments: [String: Any], reachable: Set<String>) throws -> [String: Any] {
-    guard let inner = arguments["name"] as? String, reachable.contains(inner) else {
+  /// exactly as a direct call sends them. Only a tool of a group this turn holds (or a live
+  /// runtime capability `cap:<slug>.<action>` when `allowDynamicPrefix` is true).
+  public static func request(
+    _ arguments: [String: Any],
+    reachable: Set<String>,
+    allowDynamicPrefix: Bool = false
+  ) throws -> [String: Any] {
+    guard let inner = arguments["name"] as? String,
+      reachable.contains(inner) || (allowDynamicPrefix && CapabilitySpec.parseToolName(inner) != nil)
+    else {
       throw SereinError.invalid("tool_run runs only a tool tools_more lists. Call tools_more to see them.")
     }
     // Some models send the arguments as JSON text rather than an object.

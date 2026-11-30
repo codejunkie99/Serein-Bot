@@ -14,7 +14,7 @@ struct GeneralSettings: View {
     switch nav.key(0) {
     case GeneralKey.keyboard?:
       VStack(alignment: .leading, spacing: 24) {
-        SettingsPageHeader("Keyboard shortcuts", sentence: "The keys for each menu command.")
+        SettingsPageHeader("Keyboard shortcuts")
         KeyboardSettings()
       }
     case GeneralKey.look?: SereinLookPage()
@@ -30,16 +30,15 @@ struct GeneralSettings: View {
       SettingsAdvanced(page: "General", count: 6) {
         SettingsRowList {
           DarkenPagesRow()
-          SettingsSummaryRow(title: "Serein's look", answer: "The hologram, and the look Serein wears", open: { nav.push(GeneralKey.look) }) {
+          SettingsSummaryRow(title: "Serein's look", answer: "", open: { nav.push(GeneralKey.look) }) {
             SettingsGlyphTile(systemName: "sparkles")
           }
-          SettingsSummaryRow(title: "Keyboard shortcuts", answer: "The keys for each menu command", open: { nav.push(GeneralKey.keyboard) }) {
+          SettingsSummaryRow(title: "Keyboard shortcuts", answer: "", open: { nav.push(GeneralKey.keyboard) }) {
             SettingsGlyphTile(systemName: "keyboard")
           }
         }
         SettingsBlock("Downloads") {
           DownloadsView()
-          SettingsNote("A file you save from a page asks where it goes. A task's files wait until you keep them, and tasks download only if you allow it in Settings › Assistants › Advanced.")
         }.id(GeneralKey.downloads)
         GeneralTipsSettings(browser: browser).id(GeneralKey.tips)
       }
@@ -73,7 +72,7 @@ private struct GeneralSearchSettings: View {
   var body: some View {
     SettingsRowList("Search") {
       SettingsChoiceRow(
-        title: "Search engine", answer: "Opens when Serein sends a search to your browser", selection: $searchEngine,
+        title: "Search engine", answer: "", selection: $searchEngine,
         choices: ["DuckDuckGo", "Google", "Bing"].map { SettingsChoice(value: $0, label: $0) }
       ) {
         SettingsGlyphTile(systemName: "magnifyingglass")
@@ -95,11 +94,7 @@ private struct GeneralTipsSettings: View {
         Toggle("Show tips", isOn: $hints.enabled)
         Divider()
         HStack {
-          VStack(alignment: .leading, spacing: 4) {
-            Text("Set up with Serein")
-            Text("Choose your AI app and model in the chat, then ask Serein to help with the rest.")
-              .role(.meta)
-          }
+          Text("Set up with Serein")
           Spacer()
           Button("Run setup again") {
             browser.showSettings = false

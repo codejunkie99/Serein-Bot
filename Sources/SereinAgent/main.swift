@@ -194,6 +194,7 @@ let usage = """
     plugin validate [folder]    check a plugin as Serein will
     look validate <file.json>   check a look for Serein's hologram as Serein will
     look presets | look guide   Serein's looks as JSON, or how to write one
+    assistant <subcommand>      apply an AssistantOp (set-job, set-proactive, set-model, set-device, memory-*)
   Options: --as <name> when several agents are paired.
   """
 
@@ -207,6 +208,7 @@ case "help", "--help", "-h": print(usage)
 case "skill": print(Skill.text)
 case "plugin": PluginCommand.main(args)
 case "look": LookCommand.main(args)
+case "assistant": AssistantOpCommand.main(args)
 case "relay", "ask":
   // `serein-agent ask` is `relay ask`; the relay verbs stay for scripts that use them.
   if command == "ask" { args.insert("ask", at: 0) }

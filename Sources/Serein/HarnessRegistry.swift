@@ -15,6 +15,9 @@ import SereinEngines
   @Published private(set) var settings = HarnessSettings()
   @Published private(set) var snapshots: [HarnessDriver: HarnessSnapshot] = [:]
   @Published private(set) var refreshing: Set<HarnessDriver> = []
+  /// True while the initial launch PATH capture and CLI probe have not yet completed.
+  @Published private(set) var startupProbing = false
+  private var startupDone = false
   /// PATH from the user's login shell, captured once at launch (GUI apps do not inherit it).
   private(set) var shellPath: String?
   /// The login shell's environment, captured with its PATH. Only own-setup runs get it (API keys
@@ -23,7 +26,9 @@ import SereinEngines
   private var library: Library?
   private var startup: Task<Void, Never>?
   /// Turned off for UI previews and checks that must not spawn CLIs.
-  var probesEnabled = true
+  var probesEnabled = true {
+    didSet { if !probesEnabled { startupProbing = false } }
+  }
   /// Called after any snapshot changes (AgentModel mirrors availability).
   var onChange: (() -> Void)?
   /// When each model was first listed (ModelWatch), kept in the library. Previews seed it.
@@ -41,6 +46,7 @@ import SereinEngines
     settings = HarnessSettings.load(from: library)
     watch = library.load(ModelWatch.self, from: ModelWatch.path) ?? ModelWatch()
     for instance in settings.instances { snapshots[instance.driver] = HarnessSnapshot(instance: instance) }
+    if probesEnabled && !startupDone { startupProbing = true }
     checkKeys()
   }
 
@@ -49,6 +55,7 @@ import SereinEngines
   /// disk say when to probe a harness again.
   func start() {
     guard probesEnabled, startup == nil else { return }
+    startupProbing = true
     ModelSourceWatcher.shared.onChange = { [weak self] driver, change in self?.sourceChanged(driver, change) }
     let defaults = UserDefaults.standard
     let launch = HarnessLaunchProbes.drivers(
@@ -59,9 +66,20 @@ import SereinEngines
     deferred = Set(settings.instances.filter { $0.enabled && !launch.contains($0.driver) }.map(\.driver))
     let skipped = deferred
     startup = Task { [weak self] in
+      defer { self?.finishStartupProbe() }
       await self?.captureShellPath()
       await self?.refreshAll(except: skipped)
     }
+  }
+
+  func waitForStartupProbe() async {
+    await startup?.value
+  }
+
+  private func finishStartupProbe() {
+    startupDone = true
+    startupProbing = false
+    onChange?()
   }
   /// Enabled AI apps left unprobed at launch: nothing knows yet whether they are installed or
   /// signed in. A send to one waits for its probe (AgentModel.send's "Finding…"), the first ask

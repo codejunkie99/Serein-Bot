@@ -304,9 +304,17 @@ struct AgentStatusBubble: View {
         SignInChoice(browser: browser, tab: tab, takeOver: takeOver, chose: close)
       }
       if !state.steps.isEmpty {
-        DisclosureGroup("What the agent did", isExpanded: $showSteps) {
-          ScrollView { AgentStepList(steps: state.steps) }.frame(maxHeight: 180)
-        }.font(UIStyle.micro).foregroundStyle(p.secondary)
+        VStack(alignment: .leading, spacing: 6) {
+          HStack(spacing: 6) {
+            DisclosureChevron(open: $showSteps, name: "what the agent did")
+            Button { showSteps.toggle() } label: {
+              Text("What the agent did").font(UIStyle.micro).foregroundStyle(p.secondary)
+            }.buttonStyle(.pressable)
+          }
+          if showSteps {
+            ScrollView { AgentStepList(steps: state.steps) }.frame(maxHeight: 180)
+          }
+        }
       }
       HStack(spacing: 8) {
         Button("Open task", action: openTask).buttonStyle(QuietButton())
@@ -346,7 +354,7 @@ private struct HandBackButton: View {
     if browser.mayHandBack(tab) {
       HStack(spacing: 10) {
         if let site = browser.keepableSite(tab) {
-          Toggle("Keep Serein signed in to \(site)", isOn: $keep).toggleStyle(.checkbox)
+          Toggle("Keep Serein signed in to \(site)", isOn: $keep).toggleStyle(SettingsToggleStyle())
             .font(UIStyle.meta).fixedSize()
             .help("Later tasks on \(site) may use this sign-in, each after you say yes. It ends after 30 days unused, or when you sign out in Settings › Privacy.")
         }
@@ -398,20 +406,22 @@ private struct SignInChoice: View {
         }.buttonStyle(PrimaryButton()).disabled(busy)
           .help("Touch ID or your Mac's password fills your saved sign-in here; you press the page's button. The agent never sees it.")
       } else if !accounts.isEmpty || !managers.isEmpty {
-        // A menu draws its own label (composerMenu): the primary plate is drawn here, as PrimaryButton's.
-        Menu {
-          ForEach(accounts) { item in Button(Self.name(item)) { start(item) } }
-          if !accounts.isEmpty, !managers.isEmpty { Divider() }
-          ForEach(managers, id: \.self) { manager in Button(manager.name + "…") { open(manager) } }
+        SereinMenuButton("Sign in as. Choose a saved sign-in", help: "Choose a saved sign-in. Touch ID or your Mac's password fills it here; the agent never sees it.") {
+          var items: [SereinMenuItem] = accounts.map { item in
+            SereinMenuItem.action(Self.name(item)) { start(item) }
+          }
+          if !accounts.isEmpty, !managers.isEmpty { items.append(.divider) }
+          items += managers.map { manager in
+            SereinMenuItem.action(manager.name + "…") { open(manager) }
+          }
+          return items
         } label: {
           Text("Sign in as…").font(UIStyle.font(12, weight: .medium)).foregroundStyle(p.onSolid)
             .padding(.horizontal, 12).padding(.vertical, 7)
             .background(p.solid, in: RoundedRectangle(cornerRadius: UIStyle.controlRadius))
             .overlay(RoundedRectangle(cornerRadius: UIStyle.controlRadius).strokeBorder(p.edge, lineWidth: UIStyle.hairline))
             .opacity(busy ? 0.4 : 1)
-        }.composerMenu().fixedSize().disabled(busy)
-          .help("Choose a saved sign-in. Touch ID or your Mac's password fills it here; the agent never sees it.")
-          .accessibilityLabel("Sign in as. Choose a saved sign-in")
+        }.disabled(busy)
       }
       Button("Do it myself", action: takeOver).buttonStyle(QuietButton()).fixedSize()
         .help("The page becomes yours as it is. Sign in there, then hand the tab back.")

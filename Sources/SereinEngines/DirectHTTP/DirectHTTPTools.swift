@@ -70,12 +70,19 @@ struct DirectHTTPTools {
       let matches = overflow.keys.sorted().filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
       return (jsonString(Array(matches.prefix(8)).compactMap { overflow[$0] }), false)
     }
+    let payload: [String: Any]
     if call.name == ToolGroups.moreTool {
-      return (jsonString(try ToolGroups.more(arguments, reachable: reachable)), false)
+      // Forward tools_more to Serein's live host so runtime capabilities appear mid-thread.
+      payload = ["name": ToolGroups.moreTool, "arguments": arguments]
+    } else if call.name == ToolGroups.runTool {
+      payload = try ToolGroups.request(
+        arguments,
+        reachable: Set(reachable.compactMap { $0["name"] as? String }),
+        allowDynamicPrefix: true
+      )
+    } else {
+      payload = ["name": call.name, "arguments": arguments]
     }
-    let payload = try call.name == ToolGroups.runTool
-      ? ToolGroups.request(arguments, reachable: Set(reachable.compactMap { $0["name"] as? String }))
-      : ["name": call.name, "arguments": arguments]
     try Task.checkCancellation()
     // The socket may wait for a user approval. Stop ends the request instead of waiting it out.
     let hold = LocalSocket.Hold()

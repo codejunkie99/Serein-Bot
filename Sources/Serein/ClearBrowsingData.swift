@@ -39,6 +39,7 @@ struct ClearBrowsingDataSheet: View {
       }
     }.padding(24).frame(width: UIStyle.wide(520)).background(p.panel).foregroundStyle(p.ink).font(UIStyle.body)
       .buttonStyle(QuietButton()).controlSize(.small).tint(p.accent)
+      .sereinMenuHost()
       .task { await countSites() }
       // The counts cover every saved day, not only the launch window.
       .task { await browser.loadAllVisits() }
@@ -60,7 +61,7 @@ struct ClearBrowsingDataSheet: View {
         }
         Text(kind.detail).role(.meta)
       }
-    }.toggleStyle(.checkbox).padding(.vertical, 10)
+    }.toggleStyle(SettingsToggleStyle()).padding(.vertical, 10)
       .accessibilityValue(BrowsingDataClear.summary(kind: kind, count: n, range: range))
   }
   var total: Int {

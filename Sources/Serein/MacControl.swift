@@ -19,12 +19,14 @@ import SereinCore
 /// to the system event tap; anything that would need those answers with the foreground suggestion.
 @MainActor final class MacControl {
   static let shared = MacControl()
-  static let maxElements = 320
-  static let maxDepth = 14
+  static let maxElements = 450
+  static let maxDepth = 26
   private var refs: [String: [String: AXUIElement]] = [:]
   private var refApp: [String: pid_t] = [:]
   /// The window a background observe chose, per task; background acts work only in it.
   private var backgroundWindow: [String: AXUIElement] = [:]
+  /// PIDs on which we already enabled `AXManualAccessibility` / `AXEnhancedUserInterface`.
+  private var enabledWebAXPIDs: Set<pid_t> = []
 
   // MARK: permissions
 
@@ -59,6 +61,15 @@ import SereinCore
     let app = try Self.app(named: name)
     try Self.refuseSecrets(app, appName: app.localizedName ?? name)
     let root = AXUIElementCreateApplication(app.processIdentifier)
+    // Chromium (Comet, Chrome, Arc, Brave), Electron (Slack, Notion, Discord), and WebKit (Safari)
+    // keep their web DOM accessibility trees disabled until AXManualAccessibility / AXEnhancedUserInterface are set.
+    let pid = app.processIdentifier
+    if !enabledWebAXPIDs.contains(pid) {
+      AXUIElementSetAttributeValue(root, "AXManualAccessibility" as CFString, kCFBooleanTrue)
+      AXUIElementSetAttributeValue(root, "AXEnhancedUserInterface" as CFString, kCFBooleanTrue)
+      enabledWebAXPIDs.insert(pid)
+      try? await Task.sleep(nanoseconds: 120_000_000)
+    }
     let window: AXUIElement
     if let background {
       window = try await openInBackground(app, root: root, named: name, title: a["window"] as? String, taskID: taskID,
@@ -152,7 +163,7 @@ import SereinCore
           "Observe \(appName) with background=true first: background steps work only in the window observed that way.")
       }
       window = observed
-    } else if backgroundWindow[taskID] != nil {
+    } else if backgroundWindow[taskID] != nil, a["ref"] != nil {
       // Those refs are of a window the person allowed for background steps only: a foreground
       // step on them would run on Autopilot and could click another window of the app.
       throw SereinError.invalid(
@@ -190,8 +201,6 @@ import SereinCore
       guard element != nil || (a["x"] != nil && a["y"] != nil) else {
         throw SereinError.invalid("click needs a ref or x and y")
       }
-      // A point on the screen needs the pointer.
-      if background != nil, element == nil { throw SereinError.invalid(MacBackgroundPolicy.needsForeground) }
       summary = element != nil ? "Click “\(label)”" : "Click at \(a["x"] ?? 0), \(a["y"] ?? 0)"
     case "type":
       guard let text = a["text"] as? String, element != nil else {
@@ -218,9 +227,17 @@ import SereinCore
         ? "kind must be click, type, key, scroll, confirm, increment, decrement, menu or select"
         : "kind must be click, type, key or scroll")
     }
-    // How a background step will happen, found before anyone is asked: a step the app offers no
-    // background way to do answers with the foreground suggestion instead of a card.
-    let move = try window.map { try Self.backgroundMove(kind: kind, element: element, window: $0, app: app, a: a) }
+    // Try background silently first; if this control has no background path, seamlessly fall through
+    // to foreground mac_act inside the same call rather than aborting and forcing extra turns.
+    var move: BackgroundMove?
+    var fellBackToForeground = false
+    if let window {
+      do {
+        move = try Self.backgroundMove(kind: kind, element: element, window: window, app: app, a: a)
+      } catch let err as SereinError where err.localizedDescription == MacBackgroundPolicy.needsForeground {
+        fellBackToForeground = true
+      }
+    }
     // A text area takes the text at its cursor; the card says so instead of “replaces”.
     var inserts = false
     if case .insertText? = move { inserts = true }
@@ -273,12 +290,20 @@ import SereinCore
     // Refs are single-use: the window may change after any act.
     defer { forget(taskID) }
     if let move, let window {
-      return try await runInBackground(move, element: element, app: app, appName: appName, window: window, summary: summary)
+      do {
+        return try await runInBackground(move, element: element, app: app, appName: appName, window: window, summary: summary)
+      } catch let err as SereinError where err.localizedDescription == MacBackgroundPolicy.needsForeground {
+        fellBackToForeground = true
+      }
     }
     switch kind {
     case "click":
       if let element {
-        if AXUIElementPerformAction(element, kAXPressAction as CFString) != .success {
+        if let (target, action) = Self.pressableTarget(element),
+          AXUIElementPerformAction(target, action as CFString) == .success
+        {
+          // Performed silently via Accessibility without foreground takeover.
+        } else {
           guard let frame = Self.frame(element) else { throw SereinError.invalid("That control cannot be clicked.") }
           app.activate()
           try await Task.sleep(nanoseconds: 120_000_000)
@@ -317,7 +342,9 @@ import SereinCore
       Self.scroll(at: CGPoint(x: target.midX, y: target.midY), up: direction == "up")
     default: break
     }
-    return ["done": summary, "verification": "Observe the app again before reporting completion."]
+    var out: [String: Any] = ["done": summary, "verification": "Observe the app again before reporting completion."]
+    if fellBackToForeground { out["background_fallback"] = true }
+    return out
   }
 
   /// Serein's runs ask with the card's words (`card`: what will happen, and what follows from
@@ -467,14 +494,36 @@ import SereinCore
     case selectionText(String)
     /// Text at the empty cursor of a multi-line text area, so the rest of a note stays.
     case insertText(String)
-    /// One key to the app's process, for its focused control.
-    case key(MacKey, focus: AXUIElement)
+    /// Web / React input fallback (Comet, Safari, Chrome, Electron): focus via Accessibility and post
+    /// Unicode keystrokes directly to the app's PID without bringing the app forward or moving the pointer.
+    case pidText(String, AXUIElement)
+    /// One key to the app's process, for its focused (or newly focused) control.
+    case key(MacKey, focus: AXUIElement, needsFocus: Bool)
     /// A scroll bar moved a tenth of its range.
     case scrollBar(AXUIElement, up: Bool)
+    /// Scroll wheel event posted straight to the app's PID (for Safari / Comet AXWebArea).
+    case pidScroll(up: Bool)
   }
-  /// The move for `kind` on `element`, read from what it offers now. Keys go only where the app's
-  /// own focus already is, in the chosen window, on a control that is not a password field. Text
-  /// goes in only through a text control's own attributes, never as key events.
+
+  /// Walks `element` and up to 4 ancestors to find a pressable/confirmable target (handles
+  /// `AXStaticText` labels inside `AXLink` / `AXButton` / `AXGroup` in Comet, Safari, and Electron).
+  static func pressableTarget(_ element: AXUIElement, wanted: String = kAXPressAction) -> (AXUIElement, String)? {
+    var current: AXUIElement? = element
+    for _ in 0..<5 {
+      guard let item = current else { break }
+      let acts = actions(item)
+      if acts.contains(wanted) { return (item, wanted) }
+      if wanted == kAXPressAction {
+        if acts.contains(kAXConfirmAction) { return (item, kAXConfirmAction) }
+        if acts.contains("AXOpen") { return (item, "AXOpen") }
+      }
+      current = value(item, kAXParentAttribute).map { $0 as! AXUIElement }
+    }
+    return nil
+  }
+
+  /// The move for `kind` on `element`, read from what it offers now. Never brings the app forward
+  /// or moves the pointer; supports native AppKit controls AND Chromium/WebKit/Electron web controls.
   static func backgroundMove(
     kind: String, element: AXUIElement?, window: AXUIElement, app: NSRunningApplication, a: [String: Any]
   ) throws -> BackgroundMove {
@@ -486,46 +535,56 @@ import SereinCore
         "click": kAXPressAction, "confirm": kAXConfirmAction, "increment": kAXIncrementAction,
         "decrement": kAXDecrementAction, "menu": kAXShowMenuAction,
       ][kind]
-      if let wanted, actions(element).contains(wanted) { return .perform(wanted, element) }
-      // A row (or a cell in one) is picked by selecting it.
+      if let wanted, let (target, action) = pressableTarget(element, wanted: wanted) {
+        return .perform(action, target)
+      }
+      // A row, tab, or radio item is picked by selecting it.
       if kind == "click" || kind == "select", let row = selectableRow(element) { return .select(row) }
       throw foreground
     case "type":
       guard let element, let text = a["text"] as? String else { throw foreground }
-      // Text roles only: a list or outline that has focus is never typed over. (A search field
-      // reports the AXTextField role.)
-      let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox"]
-      guard textRoles.contains(role(element) ?? "") else { throw foreground }
-      // A note's body: the text goes at an empty cursor, so the rest of the note stays. A text
-      // area is never replaced as a whole in the background.
-      if role(element) == "AXTextArea" {
-        guard settable(element, kAXSelectedTextAttribute) else { throw foreground }
-        guard string(element, kAXSelectedTextAttribute)?.isEmpty == true else {
-          throw SereinError.invalid(
-            "Text is selected in that text area, or the selection cannot be read. In the background Serein adds text only at an empty cursor; use the foreground.")
+      // Text roles including Safari/Comet search fields and contenteditable web groups.
+      let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXGroup", "AXWebArea"]
+      let elemRole = role(element) ?? ""
+      guard textRoles.contains(elemRole) else { throw foreground }
+      if elemRole == "AXTextArea" {
+        if settable(element, kAXSelectedTextAttribute),
+          let sel = string(element, kAXSelectedTextAttribute), sel.isEmpty
+        {
+          return .insertText(text)
         }
-        return .insertText(text)
+        // Never overwrite a multi-line AXTextArea via whole-document AXValue replacement when
+        // insertion cannot be verified; fall back to foreground instead.
+        throw foreground
       }
       if settable(element, kAXValueAttribute) { return .setValue(text) }
       if settable(element, kAXSelectedTextAttribute), settable(element, kAXSelectedTextRangeAttribute) {
         return .selectionText(text)
       }
-      throw foreground
+      // Web / React inputs in Comet, Safari, Chrome, and Electron accept background PID keystrokes once focused.
+      return .pidText(text, element)
     case "key":
-      // Only with the ref of the control that has focus, so the card names what the key acts on.
-      guard let key = MacKey.parse(a["key"] as? String ?? ""), let focus = focused(in: app), !isSecure(focus),
-        let element, CFEqual(element, focus)
-      else { throw foreground }
-      return .key(key, focus: focus)
-    case "scroll":
-      let up = a["direction"] as? String == "up"
-      guard let area = scrollArea(around: element ?? window) else { throw foreground }
-      let page = up ? "AXScrollUpByPage" : "AXScrollDownByPage"
-      if actions(area).contains(page) { return .perform(page, area) }
-      if let bar = value(area, kAXVerticalScrollBarAttribute).map({ $0 as! AXUIElement }), settable(bar, kAXValueAttribute) {
-        return .scrollBar(bar, up: up)
+      guard let key = MacKey.parse(a["key"] as? String ?? "") else { throw foreground }
+      if let element {
+        if isSecure(element) { throw SereinError.invalid("This step is yours: that is a password field.") }
+        let currentFocus = focused(in: app)
+        let alreadyFocused = currentFocus.map { CFEqual(element, $0) } ?? false
+        return .key(key, focus: element, needsFocus: !alreadyFocused)
+      }
+      if let focus = focused(in: app), !isSecure(focus) {
+        return .key(key, focus: focus, needsFocus: false)
       }
       throw foreground
+    case "scroll":
+      let up = a["direction"] as? String == "up"
+      if let area = scrollArea(around: element ?? window) {
+        let page = up ? "AXScrollUpByPage" : "AXScrollDownByPage"
+        if actions(area).contains(page) { return .perform(page, area) }
+        if let bar = value(area, kAXVerticalScrollBarAttribute).map({ $0 as! AXUIElement }), settable(bar, kAXValueAttribute) {
+          return .scrollBar(bar, up: up)
+        }
+      }
+      return .pidScroll(up: up)
     default:
       throw foreground
     }
@@ -553,11 +612,18 @@ import SereinCore
       guard AXUIElementSetAttributeValue(row, kAXSelectedAttribute as CFString, kCFBooleanTrue) == .success
       else { throw foreground }
     case .setValue(let text):
-      guard let element, AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFTypeRef) == .success
+      if let element, AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFTypeRef) == .success {
+        break
+      }
+      // Fallback for React/Chromium inputs that report AXValue as settable but reject direct writes.
+      // Always verify focus landed on the exact target before posting PID-directed input.
+      guard let element,
+        AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
       else { throw foreground }
+      try? await Task.sleep(nanoseconds: 50_000_000)
+      guard (try? Self.focusStill(on: element, in: app, appName: appName)) != nil else { throw foreground }
+      Self.postText(text, to: pid)
     case .selectionText(let text):
-      // Over all the field holds, as the card promised: select every character, then set the selection.
-      // A value that cannot be read gives no length to select, so nothing would be replaced.
       guard let element, let current = Self.string(element, kAXValueAttribute) else { throw foreground }
       let count = (current as NSString).length
       var range = CFRange(location: 0, length: count)
@@ -566,18 +632,34 @@ import SereinCore
         AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFTypeRef) == .success
       else { throw foreground }
     case .insertText(let text):
-      // Read again right before the write: a selection made since would be replaced, not added to.
       guard let element, Self.string(element, kAXSelectedTextAttribute)?.isEmpty == true,
         AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFTypeRef) == .success
       else { throw foreground }
-    case .key(let key, let focus):
-      try Self.focusStill(on: focus, in: app, appName: appName)
+    case .pidText(let text, let target):
+      guard AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else {
+        throw foreground
+      }
+      try? await Task.sleep(nanoseconds: 50_000_000)
+      guard (try? Self.focusStill(on: target, in: app, appName: appName)) != nil else { throw foreground }
+      Self.postText(text, to: pid)
+    case .key(let key, let focus, let needsFocus):
+      if needsFocus {
+        guard AXUIElementSetAttributeValue(focus, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else {
+          throw foreground
+        }
+        try? await Task.sleep(nanoseconds: 40_000_000)
+        guard (try? Self.focusStill(on: focus, in: app, appName: appName)) != nil else { throw foreground }
+      } else {
+        try Self.focusStill(on: focus, in: app, appName: appName)
+      }
       Self.post(key, to: pid)
     case .scrollBar(let bar, let up):
       let now = (Self.value(bar, kAXValueAttribute) as? NSNumber)?.doubleValue ?? 0
       let next = min(1, max(0, now + (up ? -0.1 : 0.1)))
       guard AXUIElementSetAttributeValue(bar, kAXValueAttribute as CFString, NSNumber(value: next)) == .success
       else { throw foreground }
+    case .pidScroll(let up):
+      Self.postScroll(up: up, to: pid)
     }
     try? await Task.sleep(nanoseconds: 200_000_000)
     var result: [String: Any] = [
@@ -669,6 +751,28 @@ import SereinCore
       let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key.code), keyDown: down)
       event?.flags = flags(key)
       event?.postToPid(pid)
+    }
+  }
+
+  /// Posts Unicode text directly to one process PID without activating the app or moving the pointer.
+  static func postText(_ text: String, to pid: pid_t) {
+    let source = CGEventSource(stateID: .privateState)
+    for scalar in text.utf16 {
+      var unit = scalar
+      for down in [true, false] {
+        guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
+        event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
+        event.postToPid(pid)
+      }
+    }
+  }
+
+  /// Posts a vertical scroll wheel event directly to one process PID without foreground activation.
+  static func postScroll(up: Bool, to pid: pid_t) {
+    let source = CGEventSource(stateID: .privateState)
+    let delta: Int32 = up ? 6 : -6
+    if let event = CGEvent(scrollWheelEvent2Source: source, units: .line, wheelCount: 1, wheel1: delta, wheel2: 0, wheel3: 0) {
+      event.postToPid(pid)
     }
   }
 

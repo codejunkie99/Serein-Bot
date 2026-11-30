@@ -168,29 +168,32 @@ import WebKit
 }
 struct BlockingSettings: View {
   @StateObject private var blocking = ContentBlocking.shared
+  @State private var showCustom = false
   @Environment(\.palette) var p
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Toggle("Block ads and trackers", isOn: $blocking.enabled).onChange(of: blocking.enabled) {
-        _, _ in blocking.apply()
-      }
+      Toggle("Block ads and trackers", isOn: $blocking.enabled)
+        .toggleStyle(SettingsToggleStyle())
+        .onChange(of: blocking.enabled) { _, _ in blocking.apply() }
       Text(blocking.status).font(UIStyle.font(12)).foregroundStyle(p.secondary)
       Button("Update EasyList + EasyPrivacy") { blocking.update() }.disabled(blocking.updating)
       TextField("Allowed sites, separated by commas", text: $blocking.allowed)
-        .textFieldStyle(.plain).textInputCursor().padding(8)
-        .background(p.background, in: RoundedRectangle(cornerRadius: UIStyle.controlRadius))
-        .overlay(RoundedRectangle(cornerRadius: UIStyle.controlRadius).stroke(p.borderStrong))
+        .textFieldStyle(.serein)
         .onSubmit { blocking.saveExceptions() }
       Button("Save site exceptions") { blocking.saveExceptions() }
-      Text("Custom filter rules").font(UIStyle.font(13))
-      TextEditor(text: $blocking.custom).font(UIStyle.mono(12)).scrollContentBackground(.hidden)
-        .frame(height: 112).padding(8)
-        .background(p.background, in: RoundedRectangle(cornerRadius: UIStyle.controlRadius))
-        .overlay(RoundedRectangle(cornerRadius: UIStyle.controlRadius).stroke(p.borderStrong))
-      Button("Apply custom rules") { blocking.saveCustom() }
-      Text(
-        "A small starter list ships in code. Update downloads the public lists. Network and cosmetic rules, domain exceptions, type exclusions and supported regular expressions are converted. Scriptlets and unrepresentable syntax are counted as unsupported. Previous active rules stay in place if compilation fails. Lists: EasyList authors, GPLv3 or CC BY-SA 3.0."
-      ).font(UIStyle.font(12)).foregroundStyle(p.secondary)
+      HStack(spacing: 6) {
+        DisclosureChevron(open: $showCustom, name: "custom filter rules")
+        Button { showCustom.toggle() } label: {
+          Text("Custom filter rules").font(UIStyle.font(13)).foregroundStyle(p.ink)
+        }.buttonStyle(.pressable)
+      }
+      if showCustom {
+        TextEditor(text: $blocking.custom).font(UIStyle.mono(12)).scrollContentBackground(.hidden)
+          .frame(height: 112).padding(8)
+          .background(p.track, in: RoundedRectangle(cornerRadius: UIStyle.controlRadius))
+          .overlay(RoundedRectangle(cornerRadius: UIStyle.controlRadius).strokeBorder(p.line, lineWidth: UIStyle.hairline))
+        Button("Apply custom rules") { blocking.saveCustom() }
+      }
     }.font(UIStyle.font(13)).foregroundStyle(p.ink).buttonStyle(QuietButton())
       .controlSize(.small).tint(p.solid)
   }

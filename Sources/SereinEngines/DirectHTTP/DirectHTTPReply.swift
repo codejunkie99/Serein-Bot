@@ -99,6 +99,14 @@ struct DirectHTTPReply {
             guard let id = item["call_id"] as? String, !id.isEmpty, let name = item["name"] as? String,
               let args = item["arguments"] as? String else { throw DirectHTTPError.invalid("Incomplete Responses tool call.") }
             reply.fragments[reply.fragments.count] = DirectHTTPCall(id: id, name: name, arguments: args)
+          } else if item["type"] as? String == "reasoning" {
+            let summaries = (item["summary"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
+            let contents = (item["content"] as? [[String: Any]] ?? []).compactMap { $0["text"] as? String }
+            let combined = (summaries + contents).map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n\n")
+            if !combined.isEmpty {
+              reply.reasoning += (reply.reasoning.isEmpty ? "" : "\n\n") + combined
+              events.yield(.thinking(combined))
+            }
           } else if item["type"] as? String == "message" {
             for part in item["content"] as? [[String: Any]] ?? [] {
               if let text = part["text"] as? String ?? part["refusal"] as? String { reply.text += text; events.yield(.text(text)) }
@@ -172,8 +180,15 @@ struct DirectHTTPReply {
     if let part = delta["content"] as? String, !part.isEmpty { text += part; events.yield(.text(part)) }
     if let part = delta["reasoning_content"] as? String { reasoning += part }
     if let part = delta["reasoning"] as? String { openReasoning += part }
-    if let part = delta["reasoning_content"] as? String ?? delta["reasoning"] as? String, !part.isEmpty { events.yield(.thinking(part)) }
+    let directReasoning = delta["reasoning_content"] as? String ?? delta["reasoning"] as? String
+    if let part = directReasoning, !part.isEmpty { events.yield(.thinking(part)) }
     for piece in delta["reasoning_details"] as? [[String: Any]] ?? [] {
+      if directReasoning == nil || directReasoning?.isEmpty == true,
+        let chunk = (piece["text"] as? String ?? piece["summary"] as? String),
+        !chunk.isEmpty
+      {
+        events.yield(.thinking(chunk))
+      }
       // Streamed pieces of one detail share its type and index, and their text runs together.
       guard let index = piece["index"] as? Int,
         let at = details.lastIndex(where: { $0["index"] as? Int == index && $0["type"] as? String == piece["type"] as? String }) else {

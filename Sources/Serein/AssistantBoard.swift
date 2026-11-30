@@ -70,7 +70,7 @@ extension RelayOrchestrator {
     // Stop Everything pauses every assistant; `assistant_change` pauses one (RelayProfile.paused).
     let paused: Bool = state.paused || team.profiles.contains { $0.id == id && $0.isPaused }
     return SereinStatus.current(
-      needsYou: needsYou, connected: connected, online: online, paused: paused, replying: replying,
+      needsYou: needsYou, connected: connected, checking: SereinSurface.checking(agent), online: online, paused: paused, replying: replying,
       working: tasks, unread: active && unread)
   }
   /// A reply runs in the chat on screen: Serein's own turn here. Another assistant's routine in
