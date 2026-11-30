@@ -1497,11 +1497,20 @@ struct BrowserTask {
       let owner = threadID(forTask: id)
       // The step Relay's policy judged, for its "What I did" list.
       var judged: RelayAutonomy.MacStep?
-      // Background work (MacBackground): its cards show where this task's questions show, and
-      // nobody is there to answer them in an unattended run.
-      let background: MacBackgroundAsk? = arguments["background"] as? Bool == true
+      // Background work (MacBackground): default to background whenever the setting is enabled and
+      // the turn is interactive in a chat (unless the caller explicitly requests `background: false`
+      // or passes raw screen coordinates x/y).
+      let explicitBackground = arguments["background"] as? Bool
+      let hasRawCoords = raw == "mac_act" && arguments["ref"] == nil && (arguments["x"] != nil || arguments["y"] != nil)
+      let chatThread = owner ?? agentTabs.hub?.runs.first { $0.taskID == id }?.spec.threadID
+      let useBackground: Bool = {
+        if let explicitBackground { return explicitBackground }
+        guard MacBackground.enabled, !isUnattended(task: id), chatThread != nil, !hasRawCoords else { return false }
+        return true
+      }()
+      let background: MacBackgroundAsk? = useBackground
         ? MacBackgroundAsk(
-          thread: owner ?? agentTabs.hub?.runs.first { $0.taskID == id }?.spec.threadID,
+          thread: chatThread,
           unattended: { [weak self] in self?.isUnattended(task: id) ?? true },
           allowsAll: { [weak self] in self?.allowsAll(task: id) ?? false },
           ask: { [weak self] title, detail, button in
