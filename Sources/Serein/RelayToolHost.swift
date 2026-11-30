@@ -1611,7 +1611,8 @@ import SereinCore
       in: frame.thread,
       tab: tab,
       providerID: providerID,
-      descriptor: decodedDescriptor
+      descriptor: decodedDescriptor,
+      continuationPrompt: frame.typedWords
     )
     return [
       "ok": true,

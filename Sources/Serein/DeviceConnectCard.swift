@@ -15,16 +15,21 @@ import SwiftUI
   @Published var tab: Tab = .cloud
   @Published var preselectedProviderID: String?
   @Published var descriptor: ProviderConnectDescriptor?
+  /// Captured from the chat turn when opened by `device_connect_card`, so connecting
+  /// automatically triggers the chat to continue (matching `SecretCard` / `ConnectChatCard`).
+  @Published var continuationPrompt: String?
 
   func open(
     in threadID: String,
     tab: Tab = .cloud,
     providerID: String? = nil,
-    descriptor: ProviderConnectDescriptor? = nil
+    descriptor: ProviderConnectDescriptor? = nil,
+    continuationPrompt: String? = nil
   ) {
     self.tab = tab
     self.preselectedProviderID = providerID ?? descriptor?.providerID
     self.descriptor = descriptor
+    self.continuationPrompt = continuationPrompt
     self.openThreadID = threadID
   }
 
@@ -32,6 +37,7 @@ import SwiftUI
     openThreadID = nil
     preselectedProviderID = nil
     descriptor = nil
+    continuationPrompt = nil
   }
 }
 
@@ -298,9 +304,11 @@ struct DeviceConnectCard: View {
           try? await deviceHost.applyContextCapsule(capsule)
         }
         connectedName = device.name
+        let resume = center.continuationPrompt
         try? await Task.sleep(nanoseconds: 700_000_000)
         if !Task.isCancelled {
           center.close()
+          continueChatIfNeeded(device: device, continuationPrompt: resume)
         }
       } else if let sshHint = descriptor.sshHint, !sshHint.isEmpty {
         sshInput = sshHint
@@ -544,9 +552,11 @@ struct DeviceConnectCard: View {
         try? await deviceHost.applyContextCapsule(capsule)
       }
       connectedName = device.name
+      let resume = center.continuationPrompt
       try? await Task.sleep(nanoseconds: 700_000_000)
       if !Task.isCancelled {
         center.close()
+        continueChatIfNeeded(device: device, continuationPrompt: resume)
       }
     } catch {
       errorMessage = error.localizedDescription
@@ -587,9 +597,11 @@ struct DeviceConnectCard: View {
         try? await deviceHost.applyContextCapsule(capsule)
       }
       connectedName = device.name
+      let resume = center.continuationPrompt
       try? await Task.sleep(nanoseconds: 700_000_000)
       if !Task.isCancelled {
         center.close()
+        continueChatIfNeeded(device: device, continuationPrompt: resume)
       }
     } catch {
       errorMessage = error.localizedDescription
@@ -597,6 +609,17 @@ struct DeviceConnectCard: View {
   }
 
   // MARK: - Helpers
+
+  /// Continues the chat turn automatically once a card opened from chat finishes connecting,
+  /// matching `SecretCard` and `ConnectChatCard` so the user never has to type "continue".
+  private func continueChatIfNeeded(device: Device, continuationPrompt: String?) {
+    guard let continuationPrompt, let relay = RelayOrchestrator.shared else { return }
+    let trimmed = continuationPrompt.trimmingCharacters(in: .whitespacesAndNewlines)
+    let followUp = trimmed.isEmpty
+      ? "Connected \(device.name) (\(device.id)). Continue."
+      : "Connected \(device.name) (\(device.id)). Continue: \(trimmed)"
+    relay.ask(followUp)
+  }
 
   static func parseSSHInput(_ raw: String) -> (destination: String, port: Int?, hostAlias: String?)? {
     var trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
