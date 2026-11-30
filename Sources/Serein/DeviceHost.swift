@@ -79,6 +79,16 @@ final class DeviceHost: ObservableObject {
     return devices.first
   }
 
+  /// Returns an explicitly selected remote (`.restSpec` or `.shell`) device for `threadID`, or nil
+  /// when the thread uses the assistant's default local `ComputerHost` backend.
+  func selectedRemoteDevice(for threadID: String) -> Device? {
+    guard let id = activeDeviceByThread[threadID],
+      let found = devices.first(where: { $0.id == id }),
+      found.transport == .restSpec || found.transport == .shell
+    else { return nil }
+    return found
+  }
+
   func status(for deviceID: String) -> DeviceRuntimeState {
     statuses[deviceID] ?? DeviceRuntimeState(status: .disconnected)
   }

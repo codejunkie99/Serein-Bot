@@ -116,19 +116,25 @@ public final class DeviceRegistry {
     return added
   }
 
-  /// Reads legacy `computers/settings.json` (`places` map) directly from `Library` root and
-  /// migrates any unmigrated entries.
+  /// Reads legacy `computers/state.json` (and falls back to `computers/settings.json`) from
+  /// `Library` root and migrates any unmigrated `places` entries.
   @discardableResult
   public func migrateFromDiskIfNeeded(root: URL) -> [Device] {
-    let legacyURL = root.appendingPathComponent("computers/settings.json")
-    guard let data = try? Data(contentsOf: legacyURL) else { return [] }
     struct LegacySettings: Decodable {
       var places: [String: ComputerPlace]?
     }
-    guard let decoded = try? JSONDecoder().decode(LegacySettings.self, from: data),
-      let places = decoded.places, !places.isEmpty
-    else { return [] }
-    return migrate(legacyPlaces: places)
+    let candidates = [
+      root.appendingPathComponent("computers/state.json"),
+      root.appendingPathComponent("computers/settings.json"),
+    ]
+    for legacyURL in candidates {
+      guard let data = try? Data(contentsOf: legacyURL),
+        let decoded = try? JSONDecoder().decode(LegacySettings.self, from: data),
+        let places = decoded.places, !places.isEmpty
+      else { continue }
+      return migrate(legacyPlaces: places)
+    }
+    return []
   }
 
   /// Ensures at least one default local device is present when the registry is empty.

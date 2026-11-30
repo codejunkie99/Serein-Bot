@@ -1547,6 +1547,32 @@ import SereinCore
       throw SereinError.invalid("An assistant speaking first answers in words only, so it cannot use Serein's computer.")
     }
     let profile = found.profile
+    let threadID = browser.threadID(forTask: id) ?? hub?.runs.last(where: { $0.taskID == id })?.spec.threadID
+    let readPersonal = browser.readPersonal(task: id)
+    if let threadID, let selected = DeviceHost.shared.selectedRemoteDevice(for: threadID) {
+      guard !readPersonal else { throw SereinError.invalid(Connections.personalReadComputerRefusal) }
+      if let refusal = browser.assistantRefusal(.computer, taskID: id) { throw SereinError.invalid(refusal) }
+      if name == "computer_run" {
+        guard let command = a["command"] as? String, !command.trimmingCharacters(in: .whitespaces).isEmpty else {
+          throw SereinError.invalid("command is required.")
+        }
+        if let detach = a["detach"] as? Bool, detach {
+          throw SereinError.invalid("\(selected.name) does not support detached background jobs via computer_run. Run commands directly or use device_exec.")
+        }
+        let result = try await DeviceHost.shared.exec(device: selected, command: command)
+        let combined = result.stderr.isEmpty ? result.stdout : (result.stdout.isEmpty ? result.stderr : result.stdout + "\n" + result.stderr)
+        let fenced = PageFence.fence(UntrustedText.escape(UntrustedText.capped(AgentPrivacy.redact(combined))))
+        return [
+          "output": fenced,
+          "code": result.exitCode,
+          "cut": false,
+          "device": selected.name,
+          "device_id": selected.id,
+          "untrusted": true,
+        ]
+      }
+      throw SereinError.invalid("\(selected.name) is an active remote device (\(selected.transport.rawValue)) without a desktop screen. Use computer_run or device_exec to run commands on it, or switch devices.")
+    }
     let computer = computer(for: profile.id)
     if computer.place == .macOS, !MacComputerPolicy.tools.contains(name) {
       throw SereinError.invalid(MacComputerPolicy.unsupportedTool)
@@ -1557,7 +1583,6 @@ import SereinCore
     // as it is is the exception, as their Mac is: every act there asks.
     // Serein's own Mac is the other exception: it is part of Serein, by the person's choice
     // (MacComputerPolicy.takesPrivateChats). Its disk is marked when such a chat used it.
-    let readPersonal = browser.readPersonal(task: id)
     guard !readPersonal || takesPrivateChats(computer) else {
       throw SereinError.invalid(Connections.personalReadComputerRefusal)
     }

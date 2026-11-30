@@ -56,6 +56,10 @@ extension RelayOrchestrator {
       else { return nil }
       target = profile
     }
+    if let remote = DeviceHost.shared.selectedRemoteDevice(for: thread) {
+      if personal { return nil }
+      return remote.transport == .shell ? .ownMachine : .e2b
+    }
     let place = ComputerHost.shared.place(of: target.id)
     guard place != .unavailable else { return nil }
     return personal && !ComputerHost.shared.takesPrivateChats(ComputerHost.shared.computer(for: target.id)) ? nil : place

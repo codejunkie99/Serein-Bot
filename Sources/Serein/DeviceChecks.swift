@@ -351,6 +351,23 @@ enum DeviceChecks {
       "AgentStep mac_script labels name the target app without 'Proposed'"
     )
 
+    // 11. Legacy computers/state.json migration check
+    let legacyRoot = tempRoot.appendingPathComponent("legacy-state-check", isDirectory: true)
+    let legacyComputersDir = legacyRoot.appendingPathComponent("computers", isDirectory: true)
+    try FileManager.default.createDirectory(at: legacyComputersDir, withIntermediateDirectories: true)
+    let stateJSON = #"{"places":{"assistant-prod":"e2b","assistant-ssh":"ownMachine"}}"#
+    try Data(stateJSON.utf8).write(to: legacyComputersDir.appendingPathComponent("state.json"))
+    let stateReg = DeviceRegistry()
+    let migratedFromState = stateReg.migrateFromDiskIfNeeded(root: legacyRoot)
+    let expectedE2B = DeviceRegistry.migratedDeviceID(assistantID: "assistant-prod", place: .e2b)
+    let expectedSSH = DeviceRegistry.migratedDeviceID(assistantID: "assistant-ssh", place: .ownMachine)
+    try check(
+      migratedFromState.count == 2
+        && stateReg.devices.contains(where: { $0.id == expectedE2B && $0.transport == .restSpec })
+        && stateReg.devices.contains(where: { $0.id == expectedSSH && $0.transport == .shell }),
+      "DeviceRegistry.migrateFromDiskIfNeeded reads real legacy computers/state.json"
+    )
+
     return results
   }
 }

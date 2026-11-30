@@ -615,13 +615,13 @@ import SereinCore
         break
       }
       // Fallback for React/Chromium inputs that report AXValue as settable but reject direct writes.
-      if let element {
-        AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-        try? await Task.sleep(nanoseconds: 50_000_000)
-        Self.postText(text, to: pid)
-      } else {
-        throw foreground
-      }
+      // Always verify focus landed on the exact target before posting PID-directed input.
+      guard let element,
+        AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success
+      else { throw foreground }
+      try? await Task.sleep(nanoseconds: 50_000_000)
+      guard (try? Self.focusStill(on: element, in: app, appName: appName)) != nil else { throw foreground }
+      Self.postText(text, to: pid)
     case .selectionText(let text):
       guard let element, let current = Self.string(element, kAXValueAttribute) else { throw foreground }
       let count = (current as NSString).length
@@ -635,13 +635,19 @@ import SereinCore
         AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFTypeRef) == .success
       else { throw foreground }
     case .pidText(let text, let target):
-      AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+      guard AXUIElementSetAttributeValue(target, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else {
+        throw foreground
+      }
       try? await Task.sleep(nanoseconds: 50_000_000)
+      guard (try? Self.focusStill(on: target, in: app, appName: appName)) != nil else { throw foreground }
       Self.postText(text, to: pid)
     case .key(let key, let focus, let needsFocus):
       if needsFocus {
-        AXUIElementSetAttributeValue(focus, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        guard AXUIElementSetAttributeValue(focus, kAXFocusedAttribute as CFString, kCFBooleanTrue) == .success else {
+          throw foreground
+        }
         try? await Task.sleep(nanoseconds: 40_000_000)
+        guard (try? Self.focusStill(on: focus, in: app, appName: appName)) != nil else { throw foreground }
       } else {
         try Self.focusStill(on: focus, in: app, appName: appName)
       }
