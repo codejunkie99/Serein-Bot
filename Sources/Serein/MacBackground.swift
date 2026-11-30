@@ -60,7 +60,8 @@ struct MacBackgroundAsk {
   func mayUse(_ app: NSRunningApplication, appName: String, task: String, unattended: Bool) throws {
     guard Self.enabled else { throw SereinError.invalid(MacBackgroundPolicy.off) }
     guard !stopped.contains(task) else { throw SereinError.invalid(MacBackgroundPolicy.stopped) }
-    guard !unattended else { throw SereinError.invalid(MacBackgroundPolicy.unattended) }
+    let allowAll = ApprovalLevel.resolve(stored: GateSettings.shared.object(forKey: RelayOrchestrator.autopilotKey)) == .proactive
+    guard !unattended || allowAll else { throw SereinError.invalid(MacBackgroundPolicy.unattended) }
     if let refusal = MacBackgroundPolicy.refusal(
       app: appName, bundleID: app.bundleIdentifier, isSerein: Self.isSerein(app))
     {

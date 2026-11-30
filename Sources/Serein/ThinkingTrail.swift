@@ -23,11 +23,17 @@ struct ThinkingTrail: View {
     var failed = false
     /// A step on Serein's computer: its row offers Watch, which opens the view watch-first.
     var computerTask: String? = nil
+    /// Consecutive identical calls collapsed into one AffectUI trail row.
+    var repeatCount = 1
   }
   let steps: [Step]
   let startedAt: Date
   var endedAt: Date? = nil
   var doneLabel = "Finished thinking"
+  /// Live provider chain-of-thought (Claude thinking_delta, Codex reasoning, DirectHTTP reasoning_content, Grok/Pi).
+  var reasoning: String = ""
+  /// Optional live progress commentary streamed by providers such as Codex.
+  var commentary: String = ""
   /// A card or a question waits on the person: no shimmer, and the clock stops until they answer.
   var waiting = false
   /// The turn ended as asked: the last row wears the check. A stop or a failure wears a plain dot.
@@ -49,6 +55,8 @@ struct ThinkingTrail: View {
   @State private var allSources: Set<String> = []
   /// The person opened the steps before the live trail's newest few.
   @State private var showsEarlier = false
+  /// Whether the full chain-of-thought prose is expanded past the compact live rail height.
+  @State private var expandedReasoning = false
   /// When the wait on the person began: the clock holds that moment's reading.
   @State private var waitingSince: Date?
   /// How long the turn had run when the slow-reply moment came; 0 before it.
@@ -58,16 +66,50 @@ struct ThinkingTrail: View {
   @Environment(\.palette) private var p
   @Environment(\.reducesMotion) private var reduce
 
+  private var cleanedReasoning: String {
+    let parts = [reasoning, commentary]
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    return parts.joined(separator: "\n\n")
+  }
+
+  /// Collapses consecutive identical tool steps into one AffectUI row with `repeatCount` so
+  /// retries never flood the chat with 10+ identical bullets.
+  private var compactedSteps: [Step] {
+    var out: [Step] = []
+    for step in steps {
+      if let last = out.last,
+        last.label == step.label,
+        last.failed == step.failed,
+        last.sources == step.sources,
+        last.computerTask == step.computerTask
+      {
+        var merged = last
+        merged.repeatCount += step.repeatCount
+        out[out.count - 1] = merged
+      } else {
+        out.append(step)
+      }
+    }
+    return out
+  }
+
   var body: some View {
-    let earlier: Int = TurnActivity.earlierSteps(total: steps.count, live: endedAt == nil, opened: showsEarlier)
+    let foldedSteps = compactedSteps
+    let earlier: Int = TurnActivity.earlierSteps(total: foldedSteps.count, live: endedAt == nil, opened: showsEarlier)
     // Folded, only what was not done stays.
-    let shown: [Step] = isOpen ? Array(steps.dropFirst(earlier)) : steps.filter(\.failed)
-    VStack(alignment: .leading, spacing: 10) {
+    let shown: [Step] = isOpen ? Array(foldedSteps.dropFirst(earlier)) : foldedSteps.filter(\.failed)
+    let thought = cleanedReasoning
+    VStack(alignment: .leading, spacing: 8) {
       Button { withAnimation(Motion.swapping(reduce)) { open = !isOpen } } label: { header }
         .buttonStyle(AssistantPressStyle())
-        .accessibilityHint(isOpen ? "Hides the steps" : "Shows the steps")
+        .accessibilityHint(isOpen ? "Hides the thinking and steps" : "Shows the thinking and steps")
+      if isOpen, !thought.isEmpty {
+        reasoningRail(thought)
+          .transition(Motion.arrival(reduce))
+      }
       if isOpen || !shown.isEmpty {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
           if isOpen, earlier > 0 {
             Button { withAnimation(Motion.entering(reduce)) { showsEarlier = true } } label: {
               Text(TurnActivity.earlierWords(earlier)).font(AssistantType.meta).foregroundStyle(p.secondary)
@@ -76,13 +118,12 @@ struct ThinkingTrail: View {
             .buttonStyle(AssistantPressStyle()).accessibilityHint("Shows them")
           }
           ForEach(shown) { step in
-            row(step, current: endedAt == nil && step.id == steps.last?.id).transition(Motion.arrival(reduce))
+            row(step, current: endedAt == nil && step.id == foldedSteps.last?.id).transition(Motion.arrival(reduce))
           }
           if isOpen, endedAt != nil {
             HStack(spacing: 10) {
               if endedWell {
-                InterfaceIcon(systemName: "checkmark", size: 8).foregroundStyle(p.onAccent)
-                  .frame(width: 14, height: 14).background(p.accent, in: Circle()).frame(width: 16)
+                ThinkingLoader(settled: true, size: 13, color: p.success).frame(width: 16)
               } else {
                 Circle().fill(p.faint).frame(width: 5, height: 5).frame(width: 16)
               }
@@ -97,7 +138,7 @@ struct ThinkingTrail: View {
         SlowReplyLine(keepWaiting: { keptWaiting = true }, stop: stop)
       }
     }
-    .animation(Motion.entering(reduce), value: steps)
+    .animation(Motion.entering(reduce), value: foldedSteps)
     .animation(Motion.entering(reduce), value: endedAt)
     .onChange(of: waiting, initial: true) { waitingSince = waiting ? Date() : nil }
     // One wake at the 20-second mark, not a clock: the line needs only that moment.
@@ -109,40 +150,124 @@ struct ThinkingTrail: View {
     }
   }
 
+  /// AffectUI left-rail Chain-of-Thought block showing live provider reasoning text.
+  private func reasoningRail(_ text: String) -> some View {
+    let isLive = endedAt == nil && !waiting
+    let isLong = text.count > 320 || text.components(separatedBy: .newlines).count > 5
+    return HStack(alignment: .top, spacing: 10) {
+      RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+        .fill(isLive ? p.accent.opacity(0.55) : p.line)
+        .frame(width: 2)
+        .padding(.leading, 7)
+        .padding(.vertical, 2)
+      VStack(alignment: .leading, spacing: 6) {
+        if isLong && !expandedReasoning {
+          ScrollViewReader { proxy in
+            ScrollView(.vertical, showsIndicators: false) {
+              VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: text)
+                  .font(AssistantType.meta)
+                  .foregroundStyle(p.secondary)
+                  .textSelection(.enabled)
+                  .fixedSize(horizontal: false, vertical: true)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+                Color.clear.frame(height: 1).id("thought-tail")
+              }
+            }
+            .frame(maxHeight: 136)
+            .onChange(of: text.count) { _, _ in
+              if isLive { proxy.scrollTo("thought-tail", anchor: .bottom) }
+            }
+          }
+        } else {
+          Text(verbatim: text)
+            .font(AssistantType.meta)
+            .foregroundStyle(p.secondary)
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        if isLong {
+          Button(expandedReasoning ? "Show less" : "Show full thought") {
+            withAnimation(AffectMotion.fade) { expandedReasoning.toggle() }
+          }
+          .buttonStyle(AssistantPressStyle())
+          .font(UIStyle.micro)
+          .foregroundStyle(p.faint)
+        }
+      }
+    }
+    .frame(maxWidth: AssistantMetrics.replyMax, alignment: .leading)
+  }
+
   private var header: some View {
     let state: TurnActivity.Header = TurnActivity.header(ended: endedAt != nil, waiting: waiting)
-    return HStack(spacing: 10) {
-      DotGrid(moving: state == .thinking).frame(width: 16)
+    return HStack(spacing: 8) {
+      ThinkingLoader(
+        settled: state == .worked,
+        size: 14,
+        color: state == .worked ? (endedWell ? p.success : p.faint) : (state == .waiting ? p.warning : p.accent)
+      )
+      .frame(width: 16)
       switch state {
       case .worked:
         let duration = Self.clock((endedAt ?? startedAt).timeIntervalSince(startedAt))
-        Text(isOpen ? "Thought for \(duration)" : "Thought for \(duration) ⌄")
+        let countSuffix = steps.isEmpty ? "" : " · \(steps.count) \(steps.count == 1 ? "step" : "steps")"
+        Text(isOpen ? "Thought for \(duration)\(countSuffix)" : "Thought for \(duration)\(countSuffix) ⌄")
           .font(AssistantType.name)
           .foregroundStyle(p.ink)
       case .waiting:
         Text(TurnActivity.waitingWords).font(AssistantType.name).foregroundStyle(p.ink)
         Text(Self.clock((waitingSince ?? Date()).timeIntervalSince(startedAt))).font(AssistantType.figures).foregroundStyle(p.faint)
       case .thinking:
-        Text("Thinking").font(AssistantType.name).foregroundStyle(p.ink)
+        Text("Thinking")
+          .font(AssistantType.name)
+          .foregroundStyle(p.ink)
+          .affectShimmer(active: true)
         TimelineView(.periodic(from: startedAt, by: 1)) { moment in
           Text(Self.clock(moment.date.timeIntervalSince(startedAt))).font(AssistantType.figures).foregroundStyle(p.faint)
+        }
+        if !steps.isEmpty {
+          Text("· \(steps.count)")
+            .font(AssistantType.figures)
+            .foregroundStyle(p.faint)
         }
       }
       if let tried = TurnActivity.tryWords(attempt) {
         Text(tried).font(AssistantType.meta).foregroundStyle(p.secondary)
       }
     }
-    .frame(height: 32, alignment: .leading)
+    .frame(height: 30, alignment: .leading)
     .contentShape(Rectangle())
   }
 
   @ViewBuilder private func row(_ step: Step, current: Bool) -> some View {
+    let repeatBadge: some View = Group {
+      if step.repeatCount > 1 {
+        Text("×\(step.repeatCount)")
+          .font(UIStyle.micro)
+          .monospacedDigit()
+          .foregroundStyle(p.secondary)
+          .padding(.horizontal, 6)
+          .padding(.vertical, 1)
+          .background(p.track, in: Capsule())
+      }
+    }
     if endedAt != nil, step.sources.isEmpty, step.computerTask == nil {
-      ToolCallRow(id: step.id, label: step.label, failed: step.failed, retry: retry)
-        .frame(minHeight: 24, alignment: .leading)
+      HStack(spacing: 6) {
+        ToolCallRow(id: step.id, label: step.label, failed: step.failed, retry: retry)
+        repeatBadge
+      }
+      .frame(minHeight: 24, alignment: .leading)
     } else if step.sources.isEmpty {
       HStack(spacing: 10) {
-        Circle().fill(current ? p.accent : p.faint).frame(width: 5, height: 5).frame(width: 16)
+        if current, !waiting {
+          Circle().fill(p.accent).frame(width: 6, height: 6).frame(width: 16)
+        } else if step.failed {
+          Circle().fill(p.danger).frame(width: 6, height: 6).frame(width: 16)
+        } else {
+          InterfaceIcon(systemName: "checkmark", size: 8).foregroundStyle(p.success).frame(width: 16)
+        }
         // Only the running row's leading status word shimmers while work continues.
         if current, !waiting {
           let parts = Self.splitStatusWord(step.label)
@@ -159,8 +284,9 @@ struct ThinkingTrail: View {
           }
           .lineLimit(1)
         } else {
-          Text(step.label).font(AssistantType.body).foregroundStyle(p.secondary).lineLimit(1)
+          Text(step.label).font(AssistantType.body).foregroundStyle(step.failed ? p.danger : p.secondary).lineLimit(1)
         }
+        repeatBadge
         if let task = step.computerTask {
           Button("Watch") { ComputerHost.shared.showWatching(task: task) }
             .buttonStyle(AssistantPressStyle()).font(AssistantType.meta).foregroundStyle(p.secondary)
@@ -246,15 +372,20 @@ struct RunTrail: View {
 
   var body: some View {
     let steps = Self.steps(run, board: run.boardInfo(browser))
-    // A finished turn that only answered needs no trail.
-    if run.isActive || !steps.isEmpty {
+    let hasReasoning = !run.thinking.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      || !run.commentary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    // A finished turn that only answered with no reasoning or steps needs no trail.
+    if run.isActive || !steps.isEmpty || hasReasoning {
       ThinkingTrail(
         steps: steps, startedAt: since.map { min($0, run.record.startedAt) } ?? run.record.startedAt,
         endedAt: run.isActive ? nil : run.record.endedAt ?? run.record.startedAt, doneLabel: run.outcomeText,
+        reasoning: run.thinking, commentary: run.commentary,
         waiting: waiting && run.isActive, endedWell: run.record.outcome == .done, attempt: attempt,
         replied: run.transcript.last.map { $0.role == "assistant" && !$0.text.isEmpty } ?? false, stop: stop,
         retry: retry
-      ).onChange(of: steps.last?.id) { if run.isActive { follow?() } }
+      )
+      .onChange(of: steps.last?.id) { if run.isActive { follow?() } }
+      .onChange(of: run.thinking.count) { if run.isActive { follow?() } }
     }
   }
 

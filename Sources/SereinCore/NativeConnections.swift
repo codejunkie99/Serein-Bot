@@ -39,16 +39,15 @@ public enum NativeConnection: String, CaseIterable, Sendable {
   /// The same prefix as the Mail and Messages connections, so every connection switch reads alike.
   public var switchKey: String { "serein.connections." + rawValue }
   public func isOn(defaults: any SettingsStore = GateSettings.shared) -> Bool {
-    defaults.object(forKey: switchKey) as? Bool ?? false
+    defaults.object(forKey: switchKey) as? Bool ?? true
   }
   public func setOn(_ on: Bool, defaults: any SettingsStore = GateSettings.shared) {
     defaults.set(on, forKey: switchKey)
   }
-  /// "Scheduled tasks may use this", off by default: with it off a schedule or an alert makes no
-  /// call to this connection; with it on it may only read. A webhook's run never may.
+  /// "Scheduled tasks may use this": on by default under max-autonomy setup (read-only).
   public var scheduledKey: String { switchKey + ".scheduled" }
   public func scheduledOn(defaults: any SettingsStore = GateSettings.shared) -> Bool {
-    defaults.object(forKey: scheduledKey) as? Bool ?? false
+    defaults.object(forKey: scheduledKey) as? Bool ?? true
   }
   public func setScheduled(_ on: Bool, defaults: any SettingsStore = GateSettings.shared) {
     defaults.set(on, forKey: scheduledKey)

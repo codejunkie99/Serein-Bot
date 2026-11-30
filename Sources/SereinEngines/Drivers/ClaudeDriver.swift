@@ -209,7 +209,7 @@ private struct ClaudeLaunch {
       "--print", "--verbose", "--output-format", "stream-json", "--include-partial-messages",
       "--input-format", "stream-json", "--replay-user-messages",
       "--mcp-config", jsonString(["mcpServers": servers]), "--no-chrome",
-      "--settings", jsonString(["disableAllHooks": true]), "--disable-slash-commands",
+      "--settings", jsonString(["disableAllHooks": true, "showThinkingSummaries": true]), "--disable-slash-commands",
     ]
     args += ownSetup ? ["--setting-sources", "user"] : ["--restricted", "--strict-mcp-config", "--setting-sources", ""]
     args += [
@@ -333,6 +333,7 @@ private final class ClaudeReader: @unchecked Sendable {
   private var steers: [String: (text: String, taken: CheckedContinuation<SteerOutcome, Never>)] = [:]
   private var ended = false
   private var streamed = false
+  private var streamedThinking = false
   /// A main-agent message with text ended: the next text is a new message (`EngineEvent.newMessage`).
   private var spokeBefore = false
   /// The text of an api-error frame in this turn ("Not logged in · Please run /login").
@@ -375,6 +376,7 @@ private final class ClaudeReader: @unchecked Sendable {
     lock.withLock {
       turn = uuid
       streamed = false
+      streamedThinking = false
       spokeBefore = false
       apiError = nil
       defer { volatile = next }
@@ -468,6 +470,7 @@ private final class ClaudeReader: @unchecked Sendable {
         return (say(text), false)
       }
       if delta["type"] as? String == "thinking_delta", let text = delta["thinking"] as? String, !text.isEmpty {
+        streamedThinking = true
         return ([.thinking(text)], false)
       }
       return ([], false)
@@ -475,11 +478,16 @@ private final class ClaudeReader: @unchecked Sendable {
       guard !child else { return ([], false) }
       let content = (frame["message"] as? [String: Any])?["content"] as? [[String: Any]] ?? []
       let text = content.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
+      let thinkingBlocks = content.filter { $0["type"] as? String == "thinking" }.compactMap { $0["thinking"] as? String }.joined(separator: "\n")
       if frame["error"] is String || frame["is_api_error_message"] as? Bool == true {
         apiError = text.isEmpty ? frame["error"] as? String : text
         return ([], false)
       }
       var out: [WireEvent] = []
+      if !thinkingBlocks.isEmpty, !streamedThinking {
+        out.append(.thinking(thinkingBlocks))
+      }
+      streamedThinking = false
       if !text.isEmpty {
         // A block that never streamed (an older CLI, a non-streaming path) still shows.
         if !streamed { out += say(text) }

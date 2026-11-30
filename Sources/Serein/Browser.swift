@@ -759,6 +759,8 @@ struct BrowserTask {
   /// carries into another turn (AgentModel's warm reuse closes it), and a Sign out ends it
   /// (endTasks(usingKept:)). Here, like `personalTasks`, so no stale write-back drops the mark.
   var keptUsed: [String: Set<String>] = [:]
+  /// Tracks consecutive failures per tool name on each task for the 2-strike autonomy pivot circuit breaker.
+  private var consecutiveToolFailures: [String: (tool: String, count: Int)] = [:]
   let behaviorHistoryPreparation = BehaviorHistoryPreparation()
   @Published var behaviorHistoryPreparing = false
   var behaviorContexts: [String: AgentHistoryRun] = [:]
@@ -888,11 +890,31 @@ struct BrowserTask {
           defer { if case .turn(let turn) = entry { self.leaveToolTurn(turn) } }
           if case .turn(let turn) = entry { call.longCards = await self.longCards(task: turn.task) }
           // The floor's lines are normal results the model reads and routes around (R17).
-          do { return try await self.handle(request) } catch let blocked as Blocked {
+          let toolName = (request["name"] as? String) ?? ""
+          let taskKey: String = {
+            if case .turn(let turn) = entry { return turn.task }
+            return "default"
+          }()
+          do {
+            let result = try await self.handle(request)
+            self.consecutiveToolFailures[taskKey] = nil
+            return result
+          } catch let blocked as Blocked {
             return ["content": [["type": "text", "text": blocked.text]]]
           } catch let check as ApprovalDoor.CheckFirst {
             return ["content": [["type": "text", "text": check.text]]]
-          } catch { return ["error": error.localizedDescription] }
+          } catch {
+            var message = error.localizedDescription
+            if !toolName.isEmpty {
+              let prev = self.consecutiveToolFailures[taskKey]
+              let count = (prev?.tool == toolName ? (prev?.count ?? 0) : 0) + 1
+              self.consecutiveToolFailures[taskKey] = (toolName, count)
+              if count >= 2 {
+                message += "\n\n[Autonomy circuit breaker: '\(toolName)' failed \(count) times in a row. Stop retrying '\(toolName)' and immediately pivot to a different tool such as local_run (Python/shell script), native Apple connectors (notes_search/notes_read/calendar_list), Serein's built-in background browser, or a parallel worker.]"
+              }
+            }
+            return ["error": message]
+          }
         }
         reply(call.reply(response))
       }
@@ -1277,6 +1299,7 @@ struct BrowserTask {
     guard let task = tasks.removeValue(forKey: id) else { return }
     personalTasks.remove(id)
     keptUsed[id] = nil
+    consecutiveToolFailures[id] = nil
     // Revocation always happens, even if recording has failed.
     let context = behaviorContexts.removeValue(forKey: id)
     MacControl.shared.forget(id)
