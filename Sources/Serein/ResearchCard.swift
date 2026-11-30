@@ -108,7 +108,7 @@ private struct DeepResearchProgressCard: View {
       Spacer(minLength: 6)
 
       if job.runnable {
-        TimelineView(.periodic(by: 1)) { timeline in
+        TimelineView(.periodic(from: Date(), by: 1)) { timeline in
           Text(AgentTabStatus.duration(max(0, timeline.date.timeIntervalSince(job.createdAt))))
             .font(UIStyle.microMono)
             .foregroundStyle(p.faint)

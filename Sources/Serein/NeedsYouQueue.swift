@@ -205,11 +205,11 @@ struct NeedsYouQueueView: View {
   private var doneSection: some View {
     let totalDone = finishCenter.stack.notices.count + doneEntries.count
     return InboxSection(title: AwaySummary.Kind.done.title, count: totalDone) {
-      ForEach(finishCenter.stack.notices) { notice in
+      ForEach(finishCenter.stack.notices) { entry in
         InboxFinishNoticeRow(
-          notice: notice,
-          onOpen: { finishCenter.open(notice) },
-          onPreview: { openPreview(.finish(notice, onOpen: { finishCenter.open(notice) })) }
+          notice: entry.notice,
+          onOpen: { finishCenter.open(entry.notice) },
+          onPreview: { openPreview(.finish(entry.notice, onOpen: { finishCenter.open(entry.notice) })) }
         )
       }
       ForEach(doneEntries) { entry in

@@ -1986,6 +1986,14 @@ struct RelayPanelView: View {
     if let notice = relay.stopNotice { SereinStopNoticeRow(notice: notice, relay: relay, retry: settledRun.flatMap(retryNewest)) }
     // Tasks this assistant handed to another: their status lines and result cards.
     HandoffRows(relay: relay)
+    if let failover = relay.limitFailovers.rows.first(where: { $0.profileID == relay.team.activeID }) {
+      LimitFailoverPill(
+        failedName: Provider(rawValue: failover.from.provider).name,
+        activeName: Provider(rawValue: failover.to.provider).name,
+        resetDuration: relay.limitFailoverResetDuration(for: relay.team.activeID),
+        attempts: relay.limitFailoverAttemptChain(for: relay.team.activeID)
+      )
+    }
     // A Mac tool met Accessibility off: the chat's one card, then its line until the chat carries on.
     if let wait = relay.macAccess.state(in: relay.threadID) { MacAccessCard(state: wait) }
     // What a hold heard so far. The mic itself shows that it listens; no "Listening…" bubble.
@@ -3347,7 +3355,9 @@ private struct RelayMessages: View {
   }
   @ViewBuilder private func messageBody(_ message: AgentMessage, index: Int, next: AgentMessage?, layout: RelayMessageLayout) -> some View {
     let quiet: Bool = next.map { $0.role == "assistant" && RelayAutomatic.isQuiet(reply: $0.text) } ?? false
-    if let range = message.condensed {
+    if let swarm = message.swarm, let library = relay?.browser.library {
+      SwarmChatCard(link: swarm, library: library, fallbackLine: message.line)
+    } else if let range = message.condensed {
       CondensedDivider(summary: message, range: range, userWidth: 280,
                        undo: undoCondense == nil ? nil : { undoCondense?(message.id) })
     } else if let line = message.line, !line.isEmpty {

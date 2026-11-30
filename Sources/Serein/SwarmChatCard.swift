@@ -267,8 +267,10 @@ private extension View {
   func morphTransition(reduceMotion: Bool) -> some View {
     if reduceMotion {
       transition(.opacity)
-    } else {
+    } else if #available(macOS 15.0, *) {
       transition(.blurReplace)
+    } else {
+      transition(.opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
     }
   }
 }

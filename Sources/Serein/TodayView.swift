@@ -196,7 +196,7 @@ private struct AgentLanesCard: View {
   private static let laneSpacing: CGFloat = 8
 
   var body: some View {
-    TimelineView(.periodic(by: 1)) { timeline in
+    TimelineView(.periodic(from: Date(), by: 1)) { timeline in
       let now = timeline.date
       let windowStart = now.addingTimeInterval(-Self.windowSeconds)
       let recent = records.filter { r in

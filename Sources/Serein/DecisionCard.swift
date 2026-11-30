@@ -20,6 +20,7 @@ struct DecisionCardItem: Identifiable {
   let askedAt: Date
   let submitFreeText: ((String) -> Void)?
 
+  @MainActor
   static func items(from relay: RelayOrchestrator) -> [DecisionCardItem] {
     let formItems: [DecisionCardItem] = relay.questionForms.compactMap { form in
       guard let first = form.questions.first else { return nil }

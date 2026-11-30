@@ -138,7 +138,7 @@ struct SwarmBoardPage: View {
     let workers = Self.workers(in: board)
     let runningCount = workers.filter { $0.state == .working || $0.state == .retrying }.count
     let isSettled = board.finished || (!workers.isEmpty && workers.allSatisfy(\.state.settled))
-    let progress = board.plan?.overallProgress ?? (board.settledBots, board.bots)
+    let progress = board.plan?.overallProgress ?? (done: board.settledBots, total: board.bots)
 
     return ScrollView {
       VStack(alignment: .leading, spacing: 12) {
