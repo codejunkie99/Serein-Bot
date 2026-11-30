@@ -80,4 +80,85 @@ extension RelayOrchestrator {
       cardThreads.remove(run.spec.threadID)
     }
   }
+
+  /// One step in the failover attempt chain for `LimitFailoverPill`.
+  struct LimitFailoverAttempt: Identifiable, Equatable, Sendable {
+    enum State: String, Equatable, Sendable {
+      case rateLimited = "Rate limited"
+      case trying = "Trying…"
+      case upNext = "Up next"
+      case waiting = "Waiting"
+    }
+
+    let id: String
+    let name: String
+    let state: State
+    let reason: String?
+  }
+
+  /// Short remaining duration until a usage limit resets (e.g. "42m" or "1h 12m").
+  static func resetDurationText(until resetsAt: Date?, now: Date = Date()) -> String? {
+    guard let resetsAt, resetsAt > now else { return nil }
+    let seconds = Int(ceil(resetsAt.timeIntervalSince(now)))
+    let totalMinutes = max(1, (seconds + 59) / 60)
+    if totalMinutes < 60 {
+      return "\(totalMinutes)m"
+    }
+    let hours = totalMinutes / 60
+    let minutes = totalMinutes % 60
+    return minutes == 0 ? "\(hours)h" : "\(hours)h \(minutes)m"
+  }
+
+  /// Reset duration text (e.g. "42m") for `profileID`'s active failover, if known.
+  func limitFailoverResetDuration(for profileID: String, now: Date = Date()) -> String? {
+    guard let row = limitFailovers.rows.first(where: { $0.profileID == profileID }) else { return nil }
+    let reset = row.resetsAt ?? namedLimitResets[row.from.provider]
+    return Self.resetDurationText(until: reset, now: now)
+  }
+
+  /// Ordered attempt chain for `profileID`: failed provider, active backup, and remaining backups.
+  func limitFailoverAttemptChain(for profileID: String, now: Date = Date()) -> [LimitFailoverAttempt] {
+    guard let row = limitFailovers.rows.first(where: { $0.profileID == profileID }) else { return [] }
+    let fromProvider = Provider(rawValue: row.from.provider)
+    let toProvider = Provider(rawValue: row.to.provider)
+    let resetText = limitFailoverResetDuration(for: profileID, now: now)
+    let limitedReason = resetText.map { "limit \($0)" } ?? "usage limit"
+
+    var chain: [LimitFailoverAttempt] = [
+      LimitFailoverAttempt(
+        id: "from-\(row.from.provider)",
+        name: fromProvider.name,
+        state: .rateLimited,
+        reason: limitedReason
+      ),
+      LimitFailoverAttempt(
+        id: "to-\(row.to.provider)",
+        name: toProvider.name,
+        state: .trying,
+        reason: row.to.model.isEmpty ? nil : row.to.model
+      ),
+    ]
+
+    var seen: Set<String> = [row.from.provider, row.to.provider]
+    var addedUpNext = false
+    for entry in ModelBackups.shared.entries {
+      let key = entry.provider.rawValue
+      guard !seen.contains(key), Self.assistantRouteRefusal(entry.provider) == nil else { continue }
+      seen.insert(key)
+      let isLimited = limitedApps[key].map { $0 > now } ?? false
+      let state: LimitFailoverAttempt.State = isLimited ? .rateLimited : (addedUpNext ? .waiting : .upNext)
+      if state == .upNext { addedUpNext = true }
+      let entryReason = isLimited
+        ? (Self.resetDurationText(until: namedLimitResets[key] ?? limitedApps[key], now: now).map { "limit \($0)" } ?? "usage limit")
+        : (entry.model.isEmpty ? nil : entry.model)
+      chain.append(LimitFailoverAttempt(
+        id: "backup-\(key)",
+        name: entry.provider.name,
+        state: state,
+        reason: entryReason
+      ))
+    }
+
+    return chain
+  }
 }

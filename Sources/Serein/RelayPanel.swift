@@ -1664,6 +1664,7 @@ struct RelayPanelView: View {
   @ObservedObject private var cardKeys = ChatCardKeys.shared
   @ObservedObject private var browser: BrowserModel
   @State private var showActivity = false
+  @State private var showNeedsYouQueue = false
   /// + › Teach a Skill…: the skill sheet with an empty draft.
   @State private var teachingSkill = false
   /// ⇧⌘L: the Library view, over the chat.
@@ -2020,25 +2021,31 @@ struct RelayPanelView: View {
         .id(approval.id)
       }
     }
-    // Approvals and other apps' questions, one card at a time (`DecisionDock`).
-    DecisionDock(relay: relay, controller: controller, skipsFirstApproval: controller.callMode, request: $dockRequest) {
-      focused = true
+    // Approvals and other apps' questions, one card at a time (`DecisionDock`) when not shown above composer.
+    if DecisionCardItem.items(from: relay).isEmpty {
+      DecisionDock(relay: relay, controller: controller, skipsFirstApproval: controller.callMode, request: $dockRequest) {
+        focused = true
+      }
     }
     // Sessions in other apps waiting on the person, while they wait, in the chat their texts go to.
     if let main = relay.team.main, relay.existingThread(of: main.id) == relay.threadID {
       WaitingSessionsRow(agent: relay.agent)
     }
-    ForEach(relay.questionForms) { form in
-      QuestionFormCard(form: form, relay: relay, p: p).id(form.id)
-        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+    if DecisionCardItem.items(from: relay).isEmpty {
+      ForEach(relay.questionForms) { form in
+        QuestionFormCard(form: form, relay: relay, p: p).id(form.id)
+          .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+      }
     }
     if let error = relay.lastError {
       TurnFailureLine(words: error, attempt: relay.tryNumber(in: relay.threadID), retry: retryLast)
     }
   }
-  /// Above the composer: the Working strip (every task, live and from the last day; in the window
-  /// only) and Serein's own task in a Mac app. A reply's own status rides in its typing bubble.
+  /// Above the composer: active/recent relay swarm status, the Inbox trigger, the multi-option
+  /// Decision Card when decisions wait, and Serein's own task in a Mac app.
   @ViewBuilder private var aboveComposer: some View {
+    RelaySwarmStatusStrip(relay: relay, showInbox: $showNeedsYouQueue)
+    DecisionCardView(relay: relay) { focused = true }
     // Serein's own task working in a Mac app in the background, with Stop.
     MacBackgroundLine(thread: relay.threadID, full: full)
     // One bar, with no rule above it in the window (full or beside); the floating panel keeps
@@ -2049,37 +2056,53 @@ struct RelayPanelView: View {
   /// Keep the transcript layout separate from lifecycle observers so SwiftUI's concrete view
   /// type stays small enough to check as setup adds more observable state.
   private var panelContent: some View {
-    VStack(spacing: 0) {
-      panelHeader
-      if showsStage { stage.transition(reduceMotion ? .identity : .opacity) }
-      ScrollViewReader { proxy in
-        ScrollView {
-          chatColumn(proxy)
-            .environment(\.chatFollow, following ? { proxy.scrollTo("end", anchor: .bottom) } : nil)
-          // Another assistant's chat replaces this one at once (inside the 0.12 s swap): no part
-          // of the chat slides, and its layout never animates.
-        }
-          // With a mouse attached the system bar draws a track with its own border beside the chat.
-          .scrollIndicators(.never)
-          .sereinHintViewport([.asksBefore, .checkIns])
-          .modifier(ChatFollowsEnd(viewport: $viewport))
-          .modifier(RelayScrollToEnd(relay: relay, proxy: proxy, following: $following, sent: sent, reduce: reduceMotion,
-                                     viewport: viewport))
-          // No rule under the header row, which holds the chat's picture and name: a message
-          // scrolling up to it fades out, so a cut bubble never reads as a line under the name.
-          .overlay(alignment: .top) {
-            if chatTopShowing {
-              LinearGradient(colors: [p.background, p.background.opacity(0)], startPoint: .top, endPoint: .bottom)
-                .frame(height: 28).allowsHitTesting(false)
-            }
+    HStack(spacing: 0) {
+      VStack(spacing: 0) {
+        panelHeader
+        if showsStage { stage.transition(reduceMotion ? .identity : .opacity) }
+        ScrollViewReader { proxy in
+          ScrollView {
+            chatColumn(proxy)
+              .environment(\.chatFollow, following ? { proxy.scrollTo("end", anchor: .bottom) } : nil)
+            // Another assistant's chat replaces this one at once (inside the 0.12 s swap): no part
+            // of the chat slides, and its layout never animates.
           }
+            // With a mouse attached the system bar draws a track with its own border beside the chat.
+            .scrollIndicators(.never)
+            .sereinHintViewport([.asksBefore, .checkIns])
+            .modifier(ChatFollowsEnd(viewport: $viewport))
+            .modifier(RelayScrollToEnd(relay: relay, proxy: proxy, following: $following, sent: sent, reduce: reduceMotion,
+                                       viewport: viewport))
+            // No rule under the header row, which holds the chat's picture and name: a message
+            // scrolling up to it fades out, so a cut bubble never reads as a line under the name.
+            .overlay(alignment: .top) {
+              if chatTopShowing {
+                LinearGradient(colors: [p.background, p.background.opacity(0)], startPoint: .top, endPoint: .bottom)
+                  .frame(height: 28).allowsHitTesting(false)
+              }
+            }
+        }
+        aboveComposer
+        Group {
+          if controller.callMode { CallView(controller: controller, relay: relay, p: p) } else { composer }
+        }.modifier(FullComposerCard(full: full, p: p))
       }
-      aboveComposer
-      Group {
-        if controller.callMode { CallView(controller: controller, relay: relay, p: p) } else { composer }
-      }.modifier(FullComposerCard(full: full, p: p))
+      .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+      if showNeedsYouQueue {
+        NeedsYouQueueView(relay: relay, takeoverCards: relay.browser.takeoverCards) {
+          withAnimation(reduceMotion ? nil : AffectMotion.move) {
+            showNeedsYouQueue = false
+          }
+        }
+        .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+      }
     }
-    .frame(width: docked ? nil : 640, height: docked ? nil : RelayController.panelHeight(hologram: false))
+    .animation(reduceMotion ? nil : AffectMotion.move, value: showNeedsYouQueue)
+    .frame(
+      width: docked ? nil : (showNeedsYouQueue ? 936 : 640),
+      height: docked ? nil : RelayController.panelHeight(hologram: false)
+    )
     .frame(maxWidth: docked ? .infinity : nil, maxHeight: docked ? .infinity : nil)
     .modifier(PanelSurface(docked: docked))
     .background {
@@ -2315,6 +2338,9 @@ struct RelayPanelView: View {
         textButton(showActivity ? "Hide steps" : "What I did") { showActivity.toggle() }
       }
       if !docked { iconButton("macwindow", "Open in the Serein window") { controller.openThread(relay.threadID) } }
+      iconButton(showNeedsYouQueue ? "tray.full.fill" : "tray", showNeedsYouQueue ? "Hide Agent Inbox" : "Show Agent Inbox") {
+        withAnimation(reduceMotion ? nil : AffectMotion.move) { showNeedsYouQueue.toggle() }
+      }
       iconButton(controller.callMode ? "phone.down.fill" : "phone.fill", controller.callMode ? "End the call" : "Call Serein — hold the button to talk, replies are read aloud") { controller.callMode.toggle() }
     }
   }
@@ -4283,5 +4309,91 @@ private struct GuideBesideRender: View {
     guard !RunMode.previewing, CurrentPageContext.shareable(tab.address),
       !tab.hiddenFromAgents else { return }
     GuideCenter.shared.record(.besideRendered)
+  }
+}
+
+/// Compact strip above the composer surfacing active/recent relay swarm status and the
+/// Agent Inbox (`NeedsYouQueueView`) toggle.
+private struct RelaySwarmStatusStrip: View {
+  @ObservedObject var relay: RelayOrchestrator
+  @Binding var showInbox: Bool
+  @ObservedObject private var swarms = SwarmBoards.shared
+  @ObservedObject private var externalStore = ExternalSessionStore.shared
+  @Environment(\.palette) private var p
+  @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+  @Environment(\.sereinReducedEffects) private var previewReducedEffects
+
+  private var reduceMotion: Bool { systemReduceMotion || previewReducedEffects }
+
+  private var activeBoard: SwarmBoard? {
+    let all = swarms.live.values
+    return all.first(where: { $0.room == relay.threadID && !$0.finished })
+      ?? all.first(where: { !$0.finished })
+      ?? all.filter({ $0.room == relay.threadID }).sorted(by: { $0.version > $1.version }).first
+  }
+
+  private var waitingCount: Int {
+    relay.approvals.count
+      + relay.questionForms.count
+      + relay.browser.takeoverCards.open.count
+      + externalStore.sessions.filter { $0.state == .needsUser }.count
+  }
+
+  var body: some View {
+    if activeBoard != nil || waitingCount > 0 || showInbox {
+      HStack(spacing: 8) {
+        if let board = activeBoard {
+          Button {
+            swarms.open = board.link
+          } label: {
+            HStack(spacing: 6) {
+              ThinkingLoader(settled: board.finished, size: 11, color: board.finished ? p.success : p.accent)
+              Text(verbatim: board.goal.isEmpty ? "Relay Swarm" : board.goal)
+                .font(UIStyle.font(11.5, weight: .medium))
+                .foregroundStyle(p.ink)
+                .lineLimit(1)
+              Text(verbatim: board.countLine)
+                .font(AssistantType.meta)
+                .foregroundStyle(p.secondary)
+                .lineLimit(1)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(p.track, in: Capsule())
+          }
+          .buttonStyle(AssistantPressStyle())
+          .help("Open swarm board")
+        }
+
+        Spacer(minLength: 4)
+
+        Button {
+          withAnimation(reduceMotion ? nil : AffectMotion.move) {
+            showInbox.toggle()
+          }
+        } label: {
+          HStack(spacing: 5) {
+            if waitingCount > 0 {
+              Circle()
+                .fill(p.warning)
+                .frame(width: 6, height: 6)
+                .accessibilityHidden(true)
+            }
+            InterfaceIcon(systemName: showInbox ? "tray.full.fill" : "tray", size: 11)
+              .foregroundStyle(showInbox ? p.accent : p.secondary)
+            Text(waitingCount > 0 ? "Inbox · \(waitingCount)" : "Inbox")
+              .font(UIStyle.font(11.5, weight: .medium))
+              .foregroundStyle(showInbox ? p.accent : p.ink)
+          }
+          .padding(.horizontal, 8)
+          .padding(.vertical, 4)
+          .background(showInbox ? p.accent.opacity(0.12) : p.track, in: Capsule())
+        }
+        .buttonStyle(AssistantPressStyle())
+        .help(showInbox ? "Hide Agent Inbox" : "Show Agent Inbox")
+      }
+      .padding(.horizontal, 16)
+      .padding(.top, 6)
+    }
   }
 }

@@ -540,6 +540,24 @@ struct ThreadWorkspace: View {
     }
   }
   private var thread: some View {
+    HStack(spacing: 0) {
+      threadColumn
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+      if !panel, let link = swarms.open, link.room == agent.conversationID {
+        Divider().overlay(p.line)
+        SwarmBoardPage(link: link, agent: agent, library: browser.library)
+          .frame(width: 380)
+          .transition(reduceMotion ? .identity : .move(edge: .trailing).combined(with: .opacity))
+      }
+    }
+    .animation(reduceMotion ? nil : AffectMotion.move, value: swarms.open)
+    .overlay {
+      if panel, let link = swarms.open, link.room == agent.conversationID {
+        SwarmBoardPage(link: link, agent: agent, library: browser.library)
+      }
+    }
+  }
+  private var threadColumn: some View {
     VStack(spacing: 0) {
       // The status pill names the state; the question must stay visible at every width. A finished
       // task has no question: its answer is right below, so nothing repeats it up here.
@@ -639,17 +657,6 @@ struct ThreadWorkspace: View {
         ).padding(.horizontal, panel ? 12 : 16).padding(.bottom, panel ? 12 : 16)
       }
     }.overlay(alignment: .bottom) { TurnUndoToast(agent: agent) }
-    .overlay {
-      // A swarm's board over this chat, opened from its count line.
-      if let link = swarms.open, link.room == agent.conversationID {
-        ZStack {
-          p.scrim.contentShape(Rectangle()).onTapGesture { swarms.open = nil }.accessibilityHidden(true)
-          SwarmBoardPage(link: link, agent: agent, library: browser.library)
-            .clipShape(RoundedRectangle(cornerRadius: AssistantMetrics.cardRadius, style: .continuous))
-            .padding(panel ? 12 : 24)
-        }
-      }
-    }
   }
   /// One message of the chat: its turn gap and time line, then the message, or its condensed
   /// divider. `live` rows are in the chat's own layout and carry the newest run and edit reviews;
@@ -658,7 +665,7 @@ struct ThreadWorkspace: View {
                                       latestCopyID: String?, userWidth: CGFloat, live: Bool) -> some View {
     TurnLead(message: message, after: previous, breaks: breaks)
     if let swarm = message.swarm {
-      SwarmCountLine(message: message, link: swarm, library: browser.library)
+      SwarmChatCard(link: swarm, library: browser.library, fallbackLine: message.line)
     } else if let range = message.condensed {
       CondensedDivider(
         summary: message, range: range, userWidth: userWidth,

@@ -10,6 +10,8 @@ struct ContextChips: View {
   @ObservedObject var context = ComposerContext.shared
   /// The task panel shows its own eye toggle for "what will be sent" instead.
   var sentToggle = true
+  /// Shows the 4-slice context budget meter and "Compact now" control.
+  var showsBudget = false
   @State private var showSent = false
   @Environment(\.palette) var p
   var awaitingApproval: Bool {
@@ -20,7 +22,7 @@ struct ContextChips: View {
   }
   var visible: Bool {
     context.hasChips || context.planMode || awaitingApproval || context.pointing
-      || context.notice != nil || (sentToggle && lastSent != nil)
+      || context.notice != nil || (sentToggle && lastSent != nil) || showsBudget
   }
   var body: some View {
     // A task reply's plan while it waits for the person's yes: the plan to edit, then Start.
@@ -65,6 +67,9 @@ struct ContextChips: View {
           }.frame(maxHeight: 220).background(
             p.track, in: RoundedRectangle(cornerRadius: UIStyle.controlRadius)
           )
+        }
+        if showsBudget {
+          ContextBudgetMeter(agent: agent, context: context)
         }
       }.padding(.horizontal, 16).padding(.top, 12)
     }
@@ -237,4 +242,292 @@ struct ComposerDrop: ViewModifier {
 
 extension View {
   func composerDrop(_ agent: AgentModel) -> some View { modifier(ComposerDrop(agent: agent)) }
+}
+
+/// 4-slice context budget bar (instructions / memory / files / chat) with an 80% dashed mark,
+/// expandable rows with ↑/↓ highlighting, and a "Compact now" action folding into `ChatCondense`.
+struct ContextBudgetMeter: View {
+  enum Slice: String, CaseIterable, Identifiable {
+    case instructions = "Instructions"
+    case memory = "Memory"
+    case files = "Files"
+    case chat = "Chat"
+    var id: String { rawValue }
+  }
+
+  struct Snapshot: Equatable {
+    var instructions: Int
+    var memory: Int
+    var files: Int
+    var chat: Int
+    var limit: Int
+
+    var used: Int { max(0, instructions + memory + files + chat) }
+    var left: Int { max(0, limit - used) }
+    var ratio: Double { Double(used) / Double(max(limit, 1)) }
+    var isPastWarning: Bool { ratio > 0.8 }
+
+    func tokens(for slice: Slice) -> Int {
+      switch slice {
+      case .instructions: instructions
+      case .memory: memory
+      case .files: files
+      case .chat: chat
+      }
+    }
+
+    var summaryText: String {
+      "\(Self.formatK(used)) of \(Self.formatK(limit)) · \(Self.formatK(left)) left"
+    }
+
+    static func formatK(_ tokens: Int) -> String {
+      if tokens >= 1_000 {
+        return "\(tokens / 1_000)K"
+      }
+      return "\(tokens)"
+    }
+  }
+
+  struct CompactSummary: Equatable {
+    let entries: Int
+    let before: Int
+    let after: Int
+
+    var text: String {
+      "\(entries) entries · \(Snapshot.formatK(before)) → \(Snapshot.formatK(after))"
+    }
+  }
+
+  @ObservedObject var agent: AgentModel
+  @ObservedObject var context: ComposerContext
+  var overrideSnapshot: Snapshot? = nil
+
+  @State private var isExpanded = false
+  @State private var highlightedSlice: Slice? = nil
+  @State private var isCompacting = false
+  @State private var compactSummary: CompactSummary? = nil
+  @Environment(\.palette) private var p
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var snapshot: Snapshot {
+    if let overrideSnapshot { return overrideSnapshot }
+    let limit = ContextMeter.knownWindow(agent.provider.driver, model: agent.model) ?? 200_000
+    let fileChars = context.documents.reduce(0) { $0 + $1.name.count * 4 }
+      + (context.page?.title.count ?? 0)
+      + (context.selection?.text.count ?? 0)
+      + context.tabs.reduce(0) { $0 + $1.title.count }
+    let filesTokens = max(0, fileChars / 4)
+    let chatEstimate = ChatCondense.estimate(agent.messages)
+    let reported = agent.hub.latest(for: agent.conversationID)?.contextTokens
+    let totalUsed = reported ?? (chatEstimate + filesTokens)
+    let instructionsTokens = min(totalUsed, 2_400)
+    let memoryTokens = min(max(0, totalUsed - instructionsTokens), 1_600)
+    let chatTokens = max(0, totalUsed - instructionsTokens - memoryTokens - filesTokens)
+    return Snapshot(
+      instructions: instructionsTokens,
+      memory: memoryTokens,
+      files: filesTokens,
+      chat: chatTokens,
+      limit: limit
+    )
+  }
+
+  var body: some View {
+    let current = snapshot
+    VStack(alignment: .leading, spacing: 6) {
+      Button {
+        withAnimation(reduceMotion ? AffectMotion.fade : AffectMotion.move) {
+          isExpanded.toggle()
+        }
+      } label: {
+        HStack(spacing: 8) {
+          proportionalBar(current)
+            .frame(height: 6)
+            .affectShimmer(active: isCompacting)
+
+          Text(verbatim: current.summaryText)
+            .font(AssistantType.figures)
+            .foregroundStyle(current.isPastWarning ? p.warning : p.secondary)
+            .fixedSize()
+
+          Image(systemName: isExpanded ? "chevron.up" : "chevron.down")
+            .font(.system(size: 9, weight: .semibold))
+            .foregroundStyle(p.faint)
+        }
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.pressable)
+      .accessibilityLabel("Context budget: \(current.summaryText)")
+      .accessibilityValue(isExpanded ? "Expanded" : "Collapsed")
+
+      if isExpanded {
+        expandedRows(current)
+          .transition(reduceMotion ? .opacity : .opacity.combined(with: .move(edge: .top)))
+      }
+
+      if let compactSummary {
+        HStack(spacing: 6) {
+          InterfaceIcon(systemName: "checkmark.circle", size: 11)
+            .foregroundStyle(p.accent)
+          Text(verbatim: compactSummary.text)
+            .font(AssistantType.meta)
+            .foregroundStyle(p.secondary)
+        }
+        .transition(.opacity)
+      }
+    }
+    .focusable()
+    .onKeyPress(.upArrow) {
+      moveHighlight(delta: -1)
+    }
+    .onKeyPress(.downArrow) {
+      moveHighlight(delta: 1)
+    }
+  }
+
+  private func proportionalBar(_ snap: Snapshot) -> some View {
+    GeometryReader { geo in
+      let width = max(geo.size.width, 1)
+      let total = CGFloat(max(snap.limit, 1))
+      ZStack(alignment: .leading) {
+        Capsule()
+          .fill(p.track)
+
+        HStack(spacing: 1) {
+          ForEach(Slice.allCases) { slice in
+            let tokens = snap.tokens(for: slice)
+            if tokens > 0 {
+              let fraction = CGFloat(tokens) / total
+              let segWidth = max(2, width * fraction)
+              Rectangle()
+                .fill(sliceColor(slice, snap: snap))
+                .opacity(highlightedSlice == nil || highlightedSlice == slice ? 1 : 0.35)
+                .frame(width: segWidth)
+            }
+          }
+        }
+        .clipShape(Capsule())
+
+        // Dashed 0.8 (80%) threshold mark
+        DashedThresholdMark()
+          .stroke(
+            snap.isPastWarning ? p.warning : p.faint,
+            style: StrokeStyle(lineWidth: 1, dash: [2, 2])
+          )
+          .frame(width: 1, height: geo.size.height + 4)
+          .offset(x: width * 0.8)
+          .allowsHitTesting(false)
+      }
+    }
+  }
+
+  private func expandedRows(_ snap: Snapshot) -> some View {
+    VStack(alignment: .leading, spacing: 4) {
+      ForEach(Slice.allCases) { slice in
+        let tokens = snap.tokens(for: slice)
+        let selected = highlightedSlice == slice
+        HStack(spacing: 8) {
+          Circle()
+            .fill(sliceColor(slice, snap: snap))
+            .frame(width: 6, height: 6)
+          Text(slice.rawValue)
+            .font(selected ? AssistantType.name : AssistantType.meta)
+            .foregroundStyle(selected ? p.ink : p.secondary)
+          Spacer(minLength: 8)
+          Text(verbatim: Snapshot.formatK(tokens))
+            .font(AssistantType.figures)
+            .foregroundStyle(selected ? p.ink : p.secondary)
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 22)
+        .background(
+          selected ? p.selected : Color.clear,
+          in: RoundedRectangle(cornerRadius: 6, style: .continuous)
+        )
+        .contentShape(Rectangle())
+        .onHover { hovering in
+          highlightedSlice = hovering ? slice : (highlightedSlice == slice ? nil : highlightedSlice)
+        }
+        .onTapGesture {
+          highlightedSlice = (highlightedSlice == slice) ? nil : slice
+        }
+      }
+
+      HStack {
+        Spacer(minLength: 0)
+        Button("Compact now") {
+          triggerCompact(snap)
+        }
+        .buttonStyle(QuietButton())
+        .font(UIStyle.meta)
+        .disabled(isCompacting)
+      }
+      .padding(.top, 2)
+    }
+    .padding(8)
+    .background(p.track, in: RoundedRectangle(cornerRadius: UIStyle.controlRadius, style: .continuous))
+  }
+
+  private func sliceColor(_ slice: Slice, snap: Snapshot) -> Color {
+    if snap.isPastWarning && slice == .chat {
+      return p.warning
+    }
+    switch slice {
+    case .instructions: return p.secondary
+    case .memory: return p.accentStrong
+    case .files: return p.accent
+    case .chat: return p.ink.opacity(0.65)
+    }
+  }
+
+  private func moveHighlight(delta: Int) -> KeyPress.Result {
+    guard isExpanded else { return .ignored }
+    let all = Slice.allCases
+    if let current = highlightedSlice, let idx = all.firstIndex(of: current) {
+      let next = (idx + delta + all.count) % all.count
+      highlightedSlice = all[next]
+    } else {
+      highlightedSlice = delta > 0 ? all.first : all.last
+    }
+    return .handled
+  }
+
+  private func triggerCompact(_ beforeSnap: Snapshot) {
+    guard !isCompacting else { return }
+    let beforeTokens = beforeSnap.used
+    let beforeCount = agent.messages.count
+    withAnimation(reduceMotion ? nil : AffectMotion.fade) {
+      isCompacting = true
+    }
+
+    Task { @MainActor in
+      if !reduceMotion {
+        try? await Task.sleep(for: .milliseconds(220))
+      }
+      let didCompact = agent.compactNow(agent.conversationID)
+      let afterCount = agent.messages.count
+      let entries = max(0, beforeCount - afterCount)
+      let afterTokens = didCompact ? ChatCondense.estimate(agent.messages) : beforeTokens
+
+      let collapseAnim: Animation? = reduceMotion
+        ? AffectMotion.fade
+        : .timingCurve(0.22, 1, 0.36, 1, duration: 0.42)
+      withAnimation(collapseAnim) {
+        isCompacting = false
+        isExpanded = false
+        if didCompact {
+          compactSummary = CompactSummary(entries: entries, before: beforeTokens, after: afterTokens)
+        }
+      }
+    }
+  }
+}
+
+private struct DashedThresholdMark: Shape {
+  func path(in rect: CGRect) -> Path {
+    var path = Path()
+    path.move(to: CGPoint(x: rect.midX, y: rect.minY))
+    path.addLine(to: CGPoint(x: rect.midX, y: rect.maxY))
+    return path
+  }
 }

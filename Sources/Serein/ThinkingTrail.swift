@@ -71,7 +71,7 @@ struct ThinkingTrail: View {
           if isOpen, earlier > 0 {
             Button { withAnimation(Motion.entering(reduce)) { showsEarlier = true } } label: {
               Text(TurnActivity.earlierWords(earlier)).font(AssistantType.meta).foregroundStyle(p.secondary)
-                .padding(.leading, 26).contentShape(Rectangle())
+                .padding(.leading, 26).frame(height: 24, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(AssistantPressStyle()).accessibilityHint("Shows them")
           }
@@ -87,7 +87,7 @@ struct ThinkingTrail: View {
                 Circle().fill(p.faint).frame(width: 5, height: 5).frame(width: 16)
               }
               Text(doneLabel).font(AssistantType.body).foregroundStyle(p.ink)
-            }.transition(Motion.arrival(reduce))
+            }.frame(height: 24, alignment: .leading).transition(Motion.arrival(reduce))
           }
         }
       }
@@ -115,12 +115,15 @@ struct ThinkingTrail: View {
       DotGrid(moving: state == .thinking).frame(width: 16)
       switch state {
       case .worked:
-        Text("Worked for \(Self.clock((endedAt ?? startedAt).timeIntervalSince(startedAt)))").font(AssistantType.name).foregroundStyle(p.ink)
+        let duration = Self.clock((endedAt ?? startedAt).timeIntervalSince(startedAt))
+        Text(isOpen ? "Thought for \(duration)" : "Thought for \(duration) ⌄")
+          .font(AssistantType.name)
+          .foregroundStyle(p.ink)
       case .waiting:
         Text(TurnActivity.waitingWords).font(AssistantType.name).foregroundStyle(p.ink)
         Text(Self.clock((waitingSince ?? Date()).timeIntervalSince(startedAt))).font(AssistantType.figures).foregroundStyle(p.faint)
       case .thinking:
-        ShimmerText(text: "Thinking", font: AssistantType.name)
+        Text("Thinking").font(AssistantType.name).foregroundStyle(p.ink)
         TimelineView(.periodic(from: startedAt, by: 1)) { moment in
           Text(Self.clock(moment.date.timeIntervalSince(startedAt))).font(AssistantType.figures).foregroundStyle(p.faint)
         }
@@ -128,29 +131,49 @@ struct ThinkingTrail: View {
       if let tried = TurnActivity.tryWords(attempt) {
         Text(tried).font(AssistantType.meta).foregroundStyle(p.secondary)
       }
-    }.contentShape(Rectangle())
+    }
+    .frame(height: 32, alignment: .leading)
+    .contentShape(Rectangle())
   }
 
   @ViewBuilder private func row(_ step: Step, current: Bool) -> some View {
     if endedAt != nil, step.sources.isEmpty, step.computerTask == nil {
       ToolCallRow(id: step.id, label: step.label, failed: step.failed, retry: retry)
+        .frame(minHeight: 24, alignment: .leading)
     } else if step.sources.isEmpty {
       HStack(spacing: 10) {
         Circle().fill(current ? p.accent : p.faint).frame(width: 5, height: 5).frame(width: 16)
-        // The step in hand shimmers while the work goes on, not while it waits on the person.
-        if current, !waiting { ShimmerText(text: step.label, font: AssistantType.body) }
-        else { Text(step.label).font(AssistantType.body).foregroundStyle(p.secondary) }
+        // Only the running row's leading status word shimmers while work continues.
+        if current, !waiting {
+          let parts = Self.splitStatusWord(step.label)
+          HStack(spacing: 0) {
+            Text(parts.status)
+              .font(AssistantType.body)
+              .foregroundStyle(p.ink)
+              .affectShimmer(active: true)
+            if !parts.rest.isEmpty {
+              Text(parts.rest)
+                .font(AssistantType.body)
+                .foregroundStyle(p.secondary)
+            }
+          }
+          .lineLimit(1)
+        } else {
+          Text(step.label).font(AssistantType.body).foregroundStyle(p.secondary).lineLimit(1)
+        }
         if let task = step.computerTask {
           Button("Watch") { ComputerHost.shared.showWatching(task: task) }
             .buttonStyle(AssistantPressStyle()).font(AssistantType.meta).foregroundStyle(p.secondary)
         }
       }
+      .frame(height: 24, alignment: .leading)
     } else {
       VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 10) {
           InterfaceIcon(systemName: "magnifyingglass", size: 13).foregroundStyle(p.secondary).frame(width: 16)
-          Text(step.label).font(AssistantType.body).foregroundStyle(p.secondary)
+          Text(step.label).font(AssistantType.body).foregroundStyle(p.secondary).lineLimit(1)
         }
+        .frame(height: 24, alignment: .leading)
         HStack(alignment: .top, spacing: 10) {
           Rectangle().fill(p.line).frame(width: 1).frame(width: 16)
           FlowLayout(spacing: 6) {
@@ -172,6 +195,14 @@ struct ThinkingTrail: View {
         }.fixedSize(horizontal: false, vertical: true)
       }
     }
+  }
+
+  /// Splits a step label into its leading status word and the remainder.
+  static func splitStatusWord(_ label: String) -> (status: String, rest: String) {
+    guard let space = label.firstIndex(where: \.isWhitespace) else {
+      return (label, "")
+    }
+    return (String(label[..<space]), String(label[space...]))
   }
 
   /// "7s" under a minute, then "1m 05s".
