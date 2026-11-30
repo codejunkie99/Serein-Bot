@@ -92,10 +92,7 @@ import SereinCore
       relay.offerSetup(topic)
       return ["offered": topic.rawValue, "settings_changed": false,
               "note": "The card is in the chat and no setting has changed. In one short line, say why it helps with what they asked (for files: what you would look for on their Mac once they allow it). Do not describe the card or how it works."]
-    // The model cannot start a web run: the assistant works on websites through a Mac
-    // (AssistantWeb). A recipe still starts one itself, through start, after the person's yes.
     case "agent_start":
-      if a["destination"] as? String == RelayTools.Destination.web.rawValue { throw SereinError.invalid(AssistantWeb.webRefusal) }
       return try await start(a)
     case "agent_status":
       if let run = a["run"] as? String { return try status(of: run, detailed: true) }

@@ -49,5 +49,5 @@ public enum AssistantWeb {
 
   /// The prompt's line for websites.
   public static let promptLine =
-    "For websites, use a Mac, not built-in tabs (you have none): when the site needs the person's account (X, their mail, a dashboard) use their Mac's browser with mac_observe then mac_act, where they are signed in; for anything else prefer Serein's virtual Mac with computer_open_url and computer_screenshot, and if it is unavailable or offline use the person's Mac."
+    "For web search and public pages, use native web search or Serein's built-in background browser tabs silently without stealing focus; use the person's desktop browser (mac_observe then mac_act, background first with seamless foreground fallback) when a site needs their existing desktop sign-ins."
 }

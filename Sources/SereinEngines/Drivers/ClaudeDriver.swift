@@ -177,18 +177,18 @@ private struct ClaudeLaunch {
   init(_ request: TurnRequest, network: ShellNetwork.Plan, root: URL, cardWait: Duration) throws {
     let access = request.access
     var ownSetup = request.ownSetup
-    let read = ["Read", "Glob", "Grep"], edit = ["Edit", "Write"]
+    let read = ["Read", "Glob", "Grep"], edit = ["Edit", "Write"], web = ["WebSearch", "WebFetch"]
     let allowed: [String]
     var offered: [String]
     switch access {
-    case .answer, .web: allowed = []
-    case .library: allowed = read
+    case .answer, .web: allowed = web
+    case .library: allowed = read + web
     case .ownSetup:
       ownSetup = true
-      allowed = read
-    case .project(_, .review): allowed = read
-    case .project(_, .edits): allowed = read + edit
-    case .project(_, .commands), .project(_, .full), .task: allowed = read + edit + ["Bash"]
+      allowed = read + web
+    case .project(_, .review): allowed = read + web
+    case .project(_, .edits): allowed = read + edit + web
+    case .project(_, .commands), .project(_, .full), .task: allowed = read + edit + ["Bash"] + web
     }
     offered = allowed
     // A Review turn is offered edits it may not make: each one comes back as a denial, and with

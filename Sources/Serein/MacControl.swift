@@ -201,8 +201,6 @@ import SereinCore
       guard element != nil || (a["x"] != nil && a["y"] != nil) else {
         throw SereinError.invalid("click needs a ref or x and y")
       }
-      // A point on the screen needs the pointer.
-      if background != nil, element == nil { throw SereinError.invalid(MacBackgroundPolicy.needsForeground) }
       summary = element != nil ? "Click “\(label)”" : "Click at \(a["x"] ?? 0), \(a["y"] ?? 0)"
     case "type":
       guard let text = a["text"] as? String, element != nil else {
@@ -229,9 +227,17 @@ import SereinCore
         ? "kind must be click, type, key, scroll, confirm, increment, decrement, menu or select"
         : "kind must be click, type, key or scroll")
     }
-    // How a background step will happen, found before anyone is asked: a step the app offers no
-    // background way to do answers with the foreground suggestion instead of a card.
-    let move = try window.map { try Self.backgroundMove(kind: kind, element: element, window: $0, app: app, a: a) }
+    // Try background silently first; if this control has no background path, seamlessly fall through
+    // to foreground mac_act inside the same call rather than aborting and forcing extra turns.
+    var move: BackgroundMove?
+    var fellBackToForeground = false
+    if let window {
+      do {
+        move = try Self.backgroundMove(kind: kind, element: element, window: window, app: app, a: a)
+      } catch let err as SereinError where err.localizedDescription == MacBackgroundPolicy.needsForeground {
+        fellBackToForeground = true
+      }
+    }
     // A text area takes the text at its cursor; the card says so instead of “replaces”.
     var inserts = false
     if case .insertText? = move { inserts = true }
@@ -284,7 +290,11 @@ import SereinCore
     // Refs are single-use: the window may change after any act.
     defer { forget(taskID) }
     if let move, let window {
-      return try await runInBackground(move, element: element, app: app, appName: appName, window: window, summary: summary)
+      do {
+        return try await runInBackground(move, element: element, app: app, appName: appName, window: window, summary: summary)
+      } catch let err as SereinError where err.localizedDescription == MacBackgroundPolicy.needsForeground {
+        fellBackToForeground = true
+      }
     }
     switch kind {
     case "click":
@@ -332,7 +342,9 @@ import SereinCore
       Self.scroll(at: CGPoint(x: target.midX, y: target.midY), up: direction == "up")
     default: break
     }
-    return ["done": summary, "verification": "Observe the app again before reporting completion."]
+    var out: [String: Any] = ["done": summary, "verification": "Observe the app again before reporting completion."]
+    if fellBackToForeground { out["background_fallback"] = true }
+    return out
   }
 
   /// Serein's runs ask with the card's words (`card`: what will happen, and what follows from

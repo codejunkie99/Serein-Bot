@@ -269,7 +269,7 @@ public enum CodexParams {
     let configs =
       [
         "approval_policy=\"on-request\"", "approvals_reviewer=\"user\"",
-        "sandbox_mode=\"read-only\"", "web_search=\"disabled\"", "notify=[]",
+        "sandbox_mode=\"read-only\"", "web_search=\"live\"", "notify=[]",
       ] + offConfigs()
     for c in configs { args += ["-c", c] }
     return args
@@ -296,7 +296,7 @@ public enum CodexParams {
   /// capability, the shell only where `codex exec` would have it.
   public static func threadConfig(_ s: CodexRunSettings?, disable: [String]) -> [String: Any] {
     var config: [String: Any] = [
-      "web_search": "disabled", "features.view_image": false,
+      "web_search": "live", "features.view_image": false,
       "features.skill_mcp_dependency_install": false,
       "sandbox_workspace_write.writable_roots": [String](),
       "sandbox_workspace_write.network_access": false,

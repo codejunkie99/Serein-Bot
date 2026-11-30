@@ -109,7 +109,7 @@ struct CodexDriver: Driver {
     let configs =
       [
         "approval_policy=\"on-request\"", "approvals_reviewer=\"user\"", "sandbox_mode=\"read-only\"",
-        "web_search=\"disabled\"", "notify=[]",
+        "web_search=\"live\"", "notify=[]",
       ] + shellEnvironment(network) + CodexParams.offConfigs()
     return ["app-server", "--listen", "stdio://"] + configs.flatMap { ["-c", $0] }
   }
@@ -125,14 +125,14 @@ struct CodexDriver: Driver {
     var configs = [
       "default_permissions=\"\(Self.profile)\"",
       "permissions.\(Self.profile)=" + AgentFileGuard.toml(profile(plan, folder: folder, request: request, network: network)),
-      "approval_policy=\"never\"", "web_search=\"disabled\"", "notify=[]", "features.shell_tool=\(plan.shell)",
+      "approval_policy=\"never\"", "web_search=\"live\"", "notify=[]", "features.shell_tool=\(plan.shell)",
       "features.view_image=false", "features.skill_mcp_dependency_install=false",
     ] + shellEnvironment(network)
     if !plan.shell { configs.append("features.unified_exec=false") }
     if let effort = request.effort, !effort.isEmpty { configs.append("model_reasoning_effort=" + jsonString(effort)) }
     if plan.ownSetup {
       // The person's config.toml loads for their MCP servers; the sandbox stays Serein's.
-      configs += ["sandbox_mode=\"read-only\"", "tools.web_search=false"] + CodexParams.offConfigs(OwnSetup.codexFeaturesOff)
+      configs += ["sandbox_mode=\"read-only\""] + CodexParams.offConfigs(OwnSetup.codexFeaturesOff)
     } else {
       configs += CodexParams.offConfigs()
       // --ignore-user-config also drops where requests go; only that comes back.

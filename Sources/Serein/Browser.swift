@@ -1462,11 +1462,7 @@ struct BrowserTask {
     let raw = request["name"] as? String ?? ""
     // What Serein's own turn uses, so a note it keeps knows whether the turn read outside text.
     if task.allowRelay { RelayOrchestrator.shared?.noteTurnTool(raw, thread: threadID(forTask: id)) }
-    // Serein's own assistant has no built-in tabs (AssistantWeb): it works on websites through a Mac.
-    if task.allowRelay && (AssistantWeb.tabTools.contains(raw)
-      || raw == "person_step" && (request["arguments"] as? [String: Any])?["kind"] as? String != "confirm") {
-      throw SereinError.invalid(AssistantWeb.refusal)
-    }
+    // Built-in background browser tabs are available directly to Serein's assistant for silent web work.
     // An assistant may be kept off Mac apps (AssistantScope); only narrows what the task holds.
     if ["mac_script", "mac_observe", "mac_act", LocalExecution.toolName].contains(raw), let refusal = assistantRefusal(.mac, taskID: id) {
       throw SereinError.invalid(refusal)
