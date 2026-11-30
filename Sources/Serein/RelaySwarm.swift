@@ -42,6 +42,30 @@ extension RelayOrchestrator {
         route: AssistantRoute(provider: route.provider, model: route.model)))
     }
     // Seats past the free cap wait in the queue (`startWaitingHandoffs`); the line counts them.
+    let seatSeeds = seats.map { seat -> SwarmBoards.RelaySeatSeed in
+      let current = handoffLedger.records.first { $0.id == seat.id } ?? seat
+      let modelName = current.route.map(Self.routeName)
+      let providerName = current.route.map { Provider(rawValue: $0.provider).name }
+      let isRunning = current.state == .running || handoffsStarting.contains(current.threadID)
+      return SwarmBoards.RelaySeatSeed(
+        id: current.id,
+        name: modelName ?? providerName ?? "seat",
+        agent: providerName,
+        model: modelName,
+        task: task,
+        state: isRunning ? .working : .waiting,
+        startedAt: isRunning ? (current.startedAt ?? Date()) : nil
+      )
+    }
+    let room = originChat(holder)
+    let board = SwarmBoards.shared.openRelaySwarm(
+      boardID: holder.id,
+      room: room,
+      goal: task,
+      leadName: lead.name,
+      seats: seatSeeds,
+      library: browser.library
+    )
     let waiting = seats.filter { record in handoffLedger.records.first { $0.id == record.id }?.state == .waiting
       && !handoffsStarting.contains(record.threadID) }.count
     let line = Swarm.line(models: seats.compactMap(\.route).map(Self.routeName), asked: count, waiting: waiting)
@@ -49,7 +73,9 @@ extension RelayOrchestrator {
     post.id = "swarm-" + (seats.first?.id ?? holder.id)
     post.from = lead.id
     post.re = holder.mention?.post ?? Self.handoffPostID(holder.id)
-    channelPost(post, into: originChat(holder))
+    post.swarm = board.link
+    post.line = board.countLine
+    channelPost(post, into: room)
     return .started(seats: seats, line: line)
   }
 

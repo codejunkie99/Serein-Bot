@@ -13,8 +13,200 @@ import SereinEngines
   @Published private(set) var live: [String: SwarmBoard] = [:]
   /// Boards read from disk, closed: no bot outlives a relaunch.
   private var saved: [String: SwarmBoard] = [:]
+  /// Maps a relay seat handoff ID to its `(boardID, memberName)` on `live`.
+  private var relaySeatIndex: [String: (boardID: String, member: String)] = [:]
   /// The board open over the chat.
   @Published var open: SwarmLink?
+
+  struct RelaySeatSeed {
+    let id: String
+    let name: String
+    let agent: String?
+    let model: String?
+    let task: String
+    let state: SwarmMemberState
+    let startedAt: Date?
+  }
+
+  /// Opens a live `SwarmBoard` + `SwarmPlan` for a `RelaySwarm` fan-out so it appears in chat and
+  /// the right-pane board immediately.
+  @discardableResult
+  func openRelaySwarm(
+    boardID: String,
+    room: String,
+    goal: String,
+    leadName: String,
+    seats: [RelaySeatSeed],
+    library: Library? = nil,
+    at now: Date = Date()
+  ) -> SwarmBoard {
+    var board = SwarmBoard(id: boardID, room: room, goal: goal, version: 1)
+    board.register(
+      name: "coordinator",
+      role: .coordinator,
+      workspace: .inherit,
+      agent: leadName,
+      task: goal,
+      startedAt: now,
+      at: now
+    )
+
+    var memberNames: [String] = []
+    var taskMap: [String: String] = [:]
+    for seat in seats {
+      let baseName = seat.name.trimmingCharacters(in: .whitespacesAndNewlines)
+      let memberName = board.unusedName(baseName.isEmpty ? "seat" : baseName)
+      board.register(
+        name: memberName,
+        role: .worker,
+        workspace: .inherit,
+        parent: "coordinator",
+        agent: seat.agent,
+        task: seat.task,
+        model: seat.model,
+        startedAt: seat.startedAt,
+        at: now
+      )
+      board.updateMember(
+        memberName,
+        state: seat.state,
+        model: seat.model,
+        startedAt: seat.startedAt,
+        at: now
+      )
+      relaySeatIndex[seat.id] = (boardID, memberName)
+      memberNames.append(memberName)
+      taskMap[memberName] = seat.task
+    }
+
+    let thread = SwarmPlan.Thread(
+      id: "t-seats",
+      title: "Parallel model seats",
+      goal: goal,
+      tasks: memberNames
+    )
+    board.plan = SwarmPlan(
+      goal: SwarmPlan.Goal(title: String(goal.prefix(64)), line: goal),
+      tasks: taskMap,
+      threads: [thread]
+    )
+    board.post(author: "coordinator", text: "@all \(goal)", kind: .brief, at: now)
+
+    live[boardID] = board
+    if let library, !room.isEmpty { save(board, in: library) }
+    return board
+  }
+
+  /// Updates a relay swarm seat's live state, metrics, reason, and optional board post.
+  func updateSeat(
+    _ seatID: String,
+    state: SwarmMemberState? = nil,
+    model: String? = nil,
+    startedAt: Date? = nil,
+    endedAt: Date? = nil,
+    cost: Double? = nil,
+    attempts: Int? = nil,
+    reason: String? = nil,
+    clearReason: Bool = false,
+    postText: String? = nil,
+    postKind: SwarmPost.Kind? = nil,
+    library: Library? = nil,
+    hub: AgentHub? = nil,
+    at now: Date = Date()
+  ) {
+    guard let entry = relaySeatIndex[seatID], var board = live[entry.boardID] else { return }
+    if let postText, !postText.isEmpty {
+      board.post(author: entry.member, text: postText, kind: postKind, at: now)
+    }
+    board.updateMember(
+      entry.member,
+      state: state,
+      model: model,
+      startedAt: startedAt,
+      endedAt: endedAt,
+      cost: cost,
+      attempts: attempts,
+      reason: reason,
+      clearReason: clearReason,
+      at: now
+    )
+    if state == .done {
+      board.markTaskDone(entry.member)
+    }
+    board.version += 1
+    live[entry.boardID] = board
+    if let library, !board.room.isEmpty { save(board, in: library) }
+    refreshTranscriptLine(for: board, hub: hub)
+
+    if let progress = board.plan?.overallProgress, progress.total > 0 {
+      AffectAnnouncement.announceProgress(key: "swarm-\(board.id)", done: progress.done, total: progress.total) { done, total in
+        "Swarm progress: \(done) of \(total) seats complete."
+      }
+    }
+  }
+
+  /// Marks a retrying seat back to `.working` when output resumes, without churning on every token.
+  func markSeatActiveIfRetrying(_ seatID: String, hub: AgentHub? = nil, at now: Date = Date()) {
+    guard let entry = relaySeatIndex[seatID],
+      let board = live[entry.boardID],
+      board.members[entry.member]?.state == .retrying
+    else { return }
+    updateSeat(seatID, state: .working, clearReason: true, hub: hub, at: now)
+  }
+
+  /// Marks a plan task complete on an active board.
+  func markTaskDone(boardID: String, taskID: String, library: Library? = nil, hub: AgentHub? = nil) {
+    guard var board = live[boardID] else { return }
+    board.markTaskDone(taskID)
+    board.version += 1
+    live[boardID] = board
+    if let library, !board.room.isEmpty { save(board, in: library) }
+    refreshTranscriptLine(for: board, hub: hub)
+  }
+
+  /// Finalizes a relay swarm when its lead finishes merging or fails.
+  func finishRelaySwarm(
+    boardID: String,
+    summary: String? = nil,
+    failed: Bool = false,
+    library: Library? = nil,
+    hub: AgentHub? = nil,
+    at now: Date = Date()
+  ) {
+    guard var board = live[boardID] else { return }
+    if let summary, !summary.isEmpty {
+      board.post(
+        author: "coordinator",
+        text: failed ? "[stall] \(summary)" : "[done] \(summary)",
+        kind: failed ? .stall : .done,
+        at: now
+      )
+    }
+    board.updateMember(
+      "coordinator",
+      state: failed ? .stopped : .done,
+      endedAt: now,
+      reason: failed ? summary : nil,
+      clearReason: !failed,
+      at: now
+    )
+    board.finish()
+    board.version += 1
+    live[boardID] = board
+    if let library, !board.room.isEmpty { save(board, in: library) }
+    refreshTranscriptLine(for: board, hub: hub)
+    AffectAnnouncement.post(failed ? "Swarm stopped." : "Swarm complete.")
+  }
+
+  private func refreshTranscriptLine(for board: SwarmBoard, hub: AgentHub?) {
+    guard let hub, let run = hub.run(for: board.room) else { return }
+    let line = board.countLine
+    guard let i = run.transcript.firstIndex(where: { $0.swarm == board.link }),
+      run.transcript[i].line != line
+    else { return }
+    run.transcript[i].line = line
+    hub.onTranscript?(run)
+  }
 
   /// Keeps the newest copy, saves it in its chat, and puts or updates the chat's count line.
   func take(_ incoming: SwarmBoard, task: String, browser: BrowserModel) {

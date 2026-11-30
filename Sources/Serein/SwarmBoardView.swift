@@ -142,7 +142,7 @@ struct SwarmBoardPage: View {
     switch state {
     case .working: return p.accent
     case .waiting: return p.faint
-    case .stalled: return p.warning
+    case .stalled, .retrying: return p.warning
     case .done: return p.success
     case .stopped: return p.danger
     }

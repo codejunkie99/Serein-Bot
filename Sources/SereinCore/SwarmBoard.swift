@@ -14,7 +14,7 @@ public enum SwarmWorkspaceMode: String, Codable, Sendable {
 /// Live execution state of a swarm member on the shared board.
 public enum SwarmMemberState: String, Codable, Sendable {
   /// `stalled`: its turn waits on its app's usage limit or on memory to start.
-  case working, waiting, stalled, done, stopped
+  case working, waiting, stalled, retrying, done, stopped
 
   public var settled: Bool { self == .done || self == .stopped }
 }
@@ -86,11 +86,52 @@ public struct SwarmPlan: Codable, Equatable, Sendable {
   public var goal: Goal
   public var tasks: [String: String]
   public var threads: [Thread]
+  public var completedTasks: Set<String>
 
-  public init(goal: Goal, tasks: [String: String], threads: [Thread]) {
+  private enum CodingKeys: String, CodingKey {
+    case goal, tasks, threads, completedTasks
+  }
+
+  public init(
+    goal: Goal, tasks: [String: String], threads: [Thread], completedTasks: Set<String> = []
+  ) {
     self.goal = goal
     self.tasks = tasks
     self.threads = threads
+    self.completedTasks = completedTasks
+  }
+
+  public init(from decoder: Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    goal = try container.decode(Goal.self, forKey: .goal)
+    tasks = try container.decode([String: String].self, forKey: .tasks)
+    threads = try container.decode([Thread].self, forKey: .threads)
+    completedTasks = try container.decodeIfPresent(Set<String>.self, forKey: .completedTasks) ?? []
+  }
+
+  public func progress(for thread: Thread) -> (done: Int, total: Int) {
+    let done = thread.tasks.filter { completedTasks.contains($0) }.count
+    return (done, thread.tasks.count)
+  }
+
+  public var overallProgress: (done: Int, total: Int) {
+    if !tasks.isEmpty {
+      let done = tasks.keys.filter { completedTasks.contains($0) }.count
+      return (done, tasks.count)
+    }
+    var seen = Set<String>()
+    var uniqueTasks: [String] = []
+    for thread in threads {
+      for task in thread.tasks where seen.insert(task).inserted {
+        uniqueTasks.append(task)
+      }
+    }
+    let done = uniqueTasks.filter { completedTasks.contains($0) }.count
+    return (done, uniqueTasks.count)
+  }
+
+  public mutating func markTaskDone(_ taskID: String) {
+    completedTasks.insert(taskID)
   }
 }
 
@@ -113,11 +154,25 @@ public struct SwarmBoard: Codable, Equatable, Sendable {
     public var task: String?
     /// Seating order on this board, so the tree reads the same after a reload.
     public var joined: Int
+    public var startedAt: Date?
+    public var endedAt: Date?
+    public var model: String?
+    public var cost: Double?
+    public var attempts: Int
+    /// Why this member is stalled, failed, or needs the user.
+    public var reason: String?
+
+    private enum CodingKeys: String, CodingKey {
+      case name, role, workspace, state, lastReadSeq, lastActivityAt, parent, agent, task, joined
+      case startedAt, endedAt, model, cost, attempts, reason
+    }
 
     public init(
       name: String, role: SwarmRole, workspace: SwarmWorkspaceMode,
       state: SwarmMemberState = .waiting, lastReadSeq: Int = 0, lastActivityAt: Date = Date(),
-      parent: String? = nil, agent: String? = nil, task: String? = nil, joined: Int = 0
+      parent: String? = nil, agent: String? = nil, task: String? = nil, joined: Int = 0,
+      startedAt: Date? = nil, endedAt: Date? = nil, model: String? = nil, cost: Double? = nil,
+      attempts: Int = 1, reason: String? = nil
     ) {
       self.name = name
       self.role = role
@@ -129,6 +184,32 @@ public struct SwarmBoard: Codable, Equatable, Sendable {
       self.agent = agent
       self.task = task
       self.joined = joined
+      self.startedAt = startedAt
+      self.endedAt = endedAt
+      self.model = model
+      self.cost = cost
+      self.attempts = attempts
+      self.reason = reason
+    }
+
+    public init(from decoder: Decoder) throws {
+      let container = try decoder.container(keyedBy: CodingKeys.self)
+      name = try container.decode(String.self, forKey: .name)
+      role = try container.decode(SwarmRole.self, forKey: .role)
+      workspace = try container.decode(SwarmWorkspaceMode.self, forKey: .workspace)
+      state = try container.decode(SwarmMemberState.self, forKey: .state)
+      lastReadSeq = try container.decode(Int.self, forKey: .lastReadSeq)
+      lastActivityAt = try container.decode(Date.self, forKey: .lastActivityAt)
+      parent = try container.decodeIfPresent(String.self, forKey: .parent)
+      agent = try container.decodeIfPresent(String.self, forKey: .agent)
+      task = try container.decodeIfPresent(String.self, forKey: .task)
+      joined = try container.decode(Int.self, forKey: .joined)
+      startedAt = try container.decodeIfPresent(Date.self, forKey: .startedAt)
+      endedAt = try container.decodeIfPresent(Date.self, forKey: .endedAt)
+      model = try container.decodeIfPresent(String.self, forKey: .model)
+      cost = try container.decodeIfPresent(Double.self, forKey: .cost)
+      attempts = try container.decodeIfPresent(Int.self, forKey: .attempts) ?? 1
+      reason = try container.decodeIfPresent(String.self, forKey: .reason)
     }
   }
 
@@ -142,10 +223,12 @@ public struct SwarmBoard: Codable, Equatable, Sendable {
   public private(set) var posts: [SwarmPost]
   public private(set) var members: [String: Member]
   public private(set) var finished: Bool
+  public var plan: SwarmPlan?
 
   public init(
     id: String = "", room: String = "", goal: String = "", version: Int = 0,
-    posts: [SwarmPost] = [], members: [String: Member] = [:], finished: Bool = false
+    posts: [SwarmPost] = [], members: [String: Member] = [:], finished: Bool = false,
+    plan: SwarmPlan? = nil
   ) {
     self.id = id
     self.room = room
@@ -154,6 +237,7 @@ public struct SwarmBoard: Codable, Equatable, Sendable {
     self.posts = posts
     self.members = members
     self.finished = finished
+    self.plan = plan
   }
 
   public var head: Int { posts.last?.seq ?? 0 }
@@ -161,13 +245,15 @@ public struct SwarmBoard: Codable, Equatable, Sendable {
 
   public mutating func register(
     name: String, role: SwarmRole, workspace: SwarmWorkspaceMode, parent: String? = nil, agent: String? = nil,
-    task: String? = nil, at now: Date = Date()
+    task: String? = nil, model: String? = nil, startedAt: Date? = nil, at now: Date = Date()
   ) {
     let joined = members[name]?.joined ?? members.count
+    let state: SwarmMemberState = role == .coordinator ? .working : .waiting
     members[name] = Member(
       name: name, role: role, workspace: workspace,
-      state: role == .coordinator ? .working : .waiting, lastReadSeq: head, lastActivityAt: now,
-      parent: parent, agent: agent, task: task, joined: joined)
+      state: state, lastReadSeq: head, lastActivityAt: now,
+      parent: parent, agent: agent, task: task, joined: joined,
+      startedAt: startedAt ?? (state == .working ? now : nil), model: model)
   }
 
   /// `wanted`, or `wanted-2`, `wanted-3` when a bot already has that name.
@@ -207,7 +293,82 @@ public struct SwarmBoard: Codable, Equatable, Sendable {
     guard var member = members[name] else { return }
     member.state = state
     member.lastActivityAt = now
+    if state == .working && member.startedAt == nil { member.startedAt = now }
+    if state.settled && member.endedAt == nil { member.endedAt = now }
     members[name] = member
+  }
+
+  public mutating func updateMember(
+    _ name: String,
+    state: SwarmMemberState? = nil,
+    model: String? = nil,
+    startedAt: Date? = nil,
+    endedAt: Date? = nil,
+    cost: Double? = nil,
+    attempts: Int? = nil,
+    reason: String? = nil,
+    clearReason: Bool = false,
+    at now: Date = Date()
+  ) {
+    guard var member = members[name] else { return }
+    if let state {
+      member.state = state
+      if state == .working && member.startedAt == nil { member.startedAt = startedAt ?? now }
+      if state.settled && member.endedAt == nil { member.endedAt = endedAt ?? now }
+    }
+    if let model { member.model = model }
+    if let startedAt { member.startedAt = startedAt }
+    if let endedAt { member.endedAt = endedAt }
+    if let cost { member.cost = cost }
+    if let attempts { member.attempts = attempts }
+    if clearReason {
+      member.reason = nil
+    } else if let reason {
+      member.reason = reason
+    }
+    member.lastActivityAt = now
+    members[name] = member
+  }
+
+  public mutating func markTaskDone(_ taskID: String) {
+    plan?.markTaskDone(taskID)
+  }
+
+  /// Collects `memberName` and all descendants in `members`, guarding against cycles.
+  private func branchMembers(rootedAt memberName: String) -> [Member] {
+    var result: [Member] = []
+    var visited = Set<String>()
+    var queue = [memberName]
+    while !queue.isEmpty {
+      let current = queue.removeFirst()
+      guard visited.insert(current).inserted, let member = members[current] else { continue }
+      result.append(member)
+      for child in children(of: current) where !visited.contains(child.name) {
+        queue.append(child.name)
+      }
+    }
+    return result
+  }
+
+  /// Wall-clock elapsed seconds across `memberName` and all its descendants.
+  public func branchElapsed(for memberName: String, now: Date = Date()) -> TimeInterval {
+    let branch = branchMembers(rootedAt: memberName)
+    let starts = branch.compactMap(\.startedAt)
+    guard let earliest = starts.min() else { return 0 }
+    let ends = branch.compactMap { member -> Date? in
+      guard member.startedAt != nil else { return nil }
+      if let endedAt = member.endedAt { return endedAt }
+      return member.state.settled ? member.lastActivityAt : now
+    }
+    guard let latest = ends.max() else { return 0 }
+    return max(0, latest.timeIntervalSince(earliest))
+  }
+
+  /// Total cost across `memberName` and all its descendants, or `nil` if no member reports cost.
+  public func branchCost(for memberName: String) -> Double? {
+    let costs = branchMembers(rootedAt: memberName).compactMap(\.cost)
+    guard !costs.isEmpty else { return nil }
+    return costs.reduce(0, +)
   }
 
   @discardableResult
