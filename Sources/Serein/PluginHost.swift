@@ -88,7 +88,14 @@ import Security
   var skills: [PluginSkill] { installedSkills + savedSkills }
   static let builtInSkills: [PluginSkill] = {
     guard let folder = Bundle.assets.url(forResource: "Skills", withExtension: nil) else { return [] }
-    return PluginCatalog.scan(folder).flatMap(\.skills)
+    let scanned = PluginCatalog.scan(folder).flatMap(\.skills)
+    let order = ["design-your-look", "explain-visually", "ui-sdk", "connect-computer"]
+    return scanned.sorted { a, b in
+      let ia = order.firstIndex(of: a.name) ?? order.count
+      let ib = order.firstIndex(of: b.name) ?? order.count
+      if ia != ib { return ia < ib }
+      return a.name < b.name
+    }
   }()
   func isEnabled(_ package: PluginPackage) -> Bool {
     if let state = states[package.id], state.saved == true {

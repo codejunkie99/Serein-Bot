@@ -58,6 +58,7 @@ struct ComposerControls: View {
         // Only a harness that is not signed in gets a mark.
         if !signedIn { Circle().fill(p.warning).frame(width: 5, height: 5) }
       }.accessibilityLabel("Model and reasoning").accessibilityValue(modelAndEffort)
+      DeviceChip(threadID: agent.conversationID, compact: fit != .full)
       }
       if showSendControls {
       Button {
@@ -157,7 +158,7 @@ struct ComposerControls: View {
       }
     case .answer:
       chip("bubble.left", "Answer", fit: fit) {
-        macToggle
+        macMenuItem
         removeItem
       }
     case .page:
@@ -167,25 +168,28 @@ struct ComposerControls: View {
       if agent.includePage { pageChip(fit) }
     case .library:
       chip("clock", "History and saved pages", fit: fit) {
-        Text("Reads a private copy of your history, day notes and saved pages.")
-        Divider()
+        SereinMenuItem.note("Reads a private copy of your history, day notes and saved pages.")
+        SereinMenuItem.divider
         removeItem
       }
     case .anywhere:
       chip("laptopcomputer", "This Mac", fit: fit) {
-        Text("Calendar, Reminders, Notes and Finder, and other apps one approved step at a time.")
-        Divider()
+        SereinMenuItem.note("Calendar, Reminders, Notes and Finder, one approved step at a time.")
+        SereinMenuItem.divider
         removeItem
       }
     case .research:
       let signIns = grants.isGranted(thread: agent.conversationID)
       chip("globe", "The web", note: signIns ? "can sign in" : nil, fit: fit) {
-        actionsToggle("Click and type on websites")
-        macToggle
-        Button(signIns ? "You can sign in during the next task" : "Allow signing in for this task…") {
+        actionsMenuItem("Click and type on websites")
+        macMenuItem
+        SereinMenuItem.action(
+          signIns ? "You can sign in during the next task" : "Allow signing in for this task…",
+          disabled: signIns
+        ) {
           askSignIns = true
-        }.disabled(signIns)
-        Divider()
+        }
+        SereinMenuItem.divider
         removeItem
       }
     }
@@ -197,79 +201,87 @@ struct ComposerControls: View {
   func pageChip(_ fit: Fit) -> some View {
     let host = browser.active.flatMap { URL(string: $0.address)?.host } ?? "This page"
     return chip("doc.text", host, note: agent.allowActions ? "can click" : "read only", fit: fit) {
-      actionsToggle("Click and type on this page")
-      macToggle
+      actionsMenuItem("Click and type on this page")
+      macMenuItem
       if agent.mode == .page {
-        Menu("Other tabs") {
-          if otherTabs.isEmpty { Text("No other tabs open") }
-          ForEach(otherTabs) { other in
-            Toggle(other.title.isEmpty ? other.address : other.title, isOn: Binding(
-              get: { context.tabs.contains { $0.id == other.id } },
-              set: { _ in context.toggleTab(other, browser: browser) }))
+        SereinMenuItem.submenu("Other tabs") {
+          if otherTabs.isEmpty {
+            SereinMenuItem.note("No other tabs open")
+          } else {
+            for other in otherTabs {
+              SereinMenuItem.action(
+                other.title.isEmpty ? other.address : other.title,
+                checked: context.tabs.contains { $0.id == other.id }
+              ) {
+                context.toggleTab(other, browser: browser)
+              }
+            }
           }
-          Divider()
-          Text("Up to \(PageContext.maxTabs) pages, this one included")
+          SereinMenuItem.divider
+          SereinMenuItem.note("Up to \(PageContext.maxTabs) pages, this one included")
         }
       }
-      Divider()
-      Button("Remove") { WorkOnPicker.choose(.page, agent: agent) }
+      SereinMenuItem.divider
+      SereinMenuItem.action("Remove") { WorkOnPicker.choose(.page, agent: agent) }
     }
   }
   func projectChip(_ fit: Fit) -> some View {
     let name = browser.projects.first { $0.id == agent.projectID }?.name ?? "Project"
     let access = ProjectAccess(edits: agent.allowProjectEdits, permission: agent.permission)
     return chip("folder", name, note: access.note, fit: fit) {
-      Picker("This task asks before", selection: accessBinding) {
-        ForEach(ProjectAccess.allCases) { Text($0.title).tag($0) }
-      }.pickerStyle(.inline)
-      macToggle
-      Divider()
-      Button("Choose another project… · ⌘P") { DestinationPicker.show(browser: browser, agent: agent) }
+      SereinMenuItem.header("This task asks before")
+      for level in ProjectAccess.allCases {
+        SereinMenuItem.action(level.title, checked: access == level) {
+          accessBinding.wrappedValue = level
+        }
+      }
+      if !MacControl.accessibilityGranted(prompt: false) {
+        SereinMenuItem.divider
+        macMenuItem
+      }
+      SereinMenuItem.divider
+      SereinMenuItem.action("Choose another project…", shortcut: "⌘P") {
+        DestinationPicker.show(browser: browser, agent: agent)
+      }
       removeItem
     }
   }
-  /// One destination chip: a menu labelled with the destination and its current setting.
-  func chip<Items: View>(
-    _ icon: String, _ title: String, note: String? = nil, fit: Fit, @ViewBuilder items: () -> Items
+  /// One destination chip: a Serein menu labelled with the destination and its current setting.
+  func chip(
+    _ icon: String, _ title: String, note: String? = nil, fit: Fit, @SereinMenuBuilder items: @escaping () -> [SereinMenuItem]
   ) -> some View {
-    Menu { items() } label: {
+    SereinMenuButton(title, help: note.map { "\(title) · \($0)" } ?? title, width: 248, leading: true, items: items) {
       HStack(spacing: 5) {
         InterfaceIcon(systemName: icon, size: 12).foregroundStyle(p.secondary)
         Text(title).foregroundStyle(p.ink).lineLimit(1).truncationMode(.middle)
         if let note, fit == .full { Text(note).foregroundStyle(p.secondary).lineLimit(1) }
       }.font(UIStyle.meta).padding(.horizontal, 9).frame(height: 26).frame(maxWidth: fit == .full ? 240 : 160)
         .background(p.raised, in: Capsule()).contentShape(Capsule())
-    }.composerMenu()
+    }
+      .buttonStyle(.pressable)
       // Narrow: the name shortens before anything else gives way.
       .fixedSize(horizontal: fit != .narrow, vertical: true).layoutPriority(fit == .narrow ? -1 : 0)
       .disabled(agent.running)
-      .help(note.map { "\(title) · \($0)" } ?? title)
-      .accessibilityLabel(title).accessibilityValue(note ?? "")
+      .accessibilityValue(note ?? "")
   }
-  var removeItem: some View { Button("Remove") { WorkOnPicker.clear(agent) } }
-  func actionsToggle(_ title: String) -> some View {
-    Toggle(title, isOn: Binding(
-      get: { agent.allowActions },
-      set: {
-        agent.allowActions = $0
-        AgentModel.remember(.actions, $0)
-      }))
+  var removeItem: SereinMenuItem { SereinMenuItem.action("Remove") { WorkOnPicker.clear(agent) } }
+  func actionsMenuItem(_ title: String) -> SereinMenuItem {
+    SereinMenuItem.action(title, checked: agent.allowActions) {
+      let next = !agent.allowActions
+      agent.allowActions = next
+      AgentModel.remember(.actions, next)
+    }
   }
   /// This Mac always has Mac actions, and so does every destination once Accessibility is on; until
   /// then the other destinations get them only with this switch.
-  @ViewBuilder var macToggle: some View {
+  @SereinMenuBuilder var macMenuItem: [SereinMenuItem] {
     if !MacControl.accessibilityGranted(prompt: false) {
-      macSwitch
+      SereinMenuItem.action("Allow Mac actions", checked: agent.allowMacActions) {
+        let next = !agent.allowMacActions
+        agent.allowMacActions = next
+        AgentModel.remember(.mac, next)
+      }
     }
-  }
-  private var macSwitch: some View {
-    Toggle("Allow Mac actions", isOn: Binding(
-      get: { agent.allowMacActions },
-      set: {
-        agent.allowMacActions = $0
-        AgentModel.remember(.mac, $0)
-      }))
-      .help("Lets the agent operate Mac apps one approved step at a time.")
   }
   /// The project chip's one choice; Full access asks once per project, as before.
   var accessBinding: Binding<ProjectAccess> {
