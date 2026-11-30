@@ -478,10 +478,7 @@ struct SereinFullHeader: View {
   private func menu() -> [SereinMenuItem] {
     guard let profile = relay.team.active else { return [] }
     let main: Bool = profile.id == relay.team.main?.id
-    return [
-      SereinMenuItem.action("Model…", icon: "cpu") { AssistantInspector.shared.show(profile.id, tab: .activity) },
-      .divider,
-    ] + AssistantRowMenu.items(relay: relay, profile: profile) { AssistantInspector.shared.show(profile.id, tab: .details) }
+    return AssistantRowMenu.items(relay: relay, profile: profile) { AssistantInspector.shared.show(profile.id, tab: .details) }
       .filter { !main || ($0.title != "Pin" && $0.title != "Unpin") }
       + AssistantRowMenu.sereinItems(relay: relay)
   }

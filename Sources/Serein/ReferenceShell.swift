@@ -132,10 +132,9 @@ struct ReferenceShell: View {
         ComposerDropdownLayer(agent: agent, browser: browser, anchors: anchors)
       }
       // Serein's own "…" menus draw here, over every card (SereinMenu.swift).
-      .overlay { SereinMenuLayer() }
       .overlay { TabZoneGhost() }
       .overlay { SearchPaletteLayer(browser: browser, agent: agent) }
-      .coordinateSpace(name: SereinMenuCenter.space)
+      .sereinMenuHost()
       .background(AmbientBackground())
       .overlay(alignment: .bottom) { ToastStack() }
       .foregroundStyle(p.ink).font(UIStyle.font(13)).environment(\.palette, p)

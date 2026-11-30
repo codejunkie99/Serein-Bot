@@ -69,14 +69,12 @@ struct InspectorTeam: View {
         Text(verbatim: group.name).font(UIStyle.font(17, weight: .medium)).foregroundStyle(p.ink)
           .lineLimit(1).truncationMode(.tail).accessibilityAddTraits(.isHeader)
           .frame(maxWidth: .infinity, alignment: .leading)
-        Menu {
-          TeamMenuItems(relay: relay, group: group) { AssistantConfirm.renameTeam(relay, group) }
+        SereinMenuButton("More for \(group.name)", help: "Change \(group.name)") {
+          TeamMenuItems.sereinItems(relay: relay, group: group) { AssistantConfirm.renameTeam(relay, group) }
         } label: {
           InterfaceIcon(systemName: "ellipsis", size: 14).foregroundStyle(p.secondary)
             .frame(width: 24, height: 24).contentShape(Rectangle())
-        }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .help("Change \(group.name)").accessibilityLabel("More for \(group.name)")
+        }.buttonStyle(.pressable)
       }
       VStack(alignment: .leading, spacing: 2) {
         ForEach(members) { member in row(member) }

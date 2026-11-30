@@ -272,6 +272,32 @@ enum SereinMenuMetrics {
   }
 }
 
+private struct SereinMenuCenterKey: EnvironmentKey {
+  static let defaultValue: SereinMenuCenter? = nil
+}
+
+extension EnvironmentValues {
+  var sereinMenuCenter: SereinMenuCenter {
+    get { self[SereinMenuCenterKey.self] ?? MainActor.assumeIsolated { SereinMenuCenter.shared } }
+    set { self[SereinMenuCenterKey.self] = newValue }
+  }
+}
+
+private struct SereinMenuHostModifier: ViewModifier {
+  @StateObject private var center = SereinMenuCenter()
+  func body(content: Content) -> some View {
+    content
+      .coordinateSpace(name: SereinMenuCenter.space)
+      .overlay { SereinMenuLayer(center: center) }
+      .environment(\.sereinMenuCenter, center)
+  }
+}
+
+extension View {
+  /// Owns a local `SereinMenuCenter`, sets the menu coordinate space, and draws `SereinMenuLayer`.
+  func sereinMenuHost() -> some View { modifier(SereinMenuHostModifier()) }
+}
+
 /// A trigger for a Serein menu: any label, usually the "…" icon. The rows are built when it opens.
 struct SereinMenuButton<Label: View>: View {
   var label: String
@@ -284,10 +310,7 @@ struct SereinMenuButton<Label: View>: View {
   var previewNotification: String?
   var items: () -> [SereinMenuItem]
   @ViewBuilder var content: () -> Label
-  @ObservedObject private var center = SereinMenuCenter.shared
-  @State private var id = UUID().uuidString
-  @State private var frame: CGRect = .zero
-  @Environment(\.palette) var p
+  @Environment(\.sereinMenuCenter) private var center
   init(
     _ label: String, help: String? = nil, width: CGFloat = SereinMenuMetrics.width, leading: Bool = false,
     previewNotification: String? = nil, @SereinMenuBuilder items: @escaping () -> [SereinMenuItem],
@@ -301,6 +324,25 @@ struct SereinMenuButton<Label: View>: View {
     self.items = items
     self.content = content
   }
+  var body: some View {
+    SereinMenuButtonBody(
+      label: label, help: help, width: width, leading: leading,
+      previewNotification: previewNotification, items: items, content: content, center: center)
+  }
+}
+
+private struct SereinMenuButtonBody<Label: View>: View {
+  var label: String
+  var help: String?
+  var width: CGFloat
+  var leading: Bool
+  var previewNotification: String?
+  var items: () -> [SereinMenuItem]
+  @ViewBuilder var content: () -> Label
+  @ObservedObject var center: SereinMenuCenter
+  @State private var id = UUID().uuidString
+  @State private var frame: CGRect = .zero
+  @Environment(\.palette) var p
   var open: Bool { center.isOpen(id) }
   func menu() -> SereinMenuCenter.Presented {
     .init(trigger: id, label: label, items: items(), anchor: frame, width: width, leading: leading)
@@ -335,28 +377,10 @@ struct SereinMenuOpen: PreferenceKey {
 
 /// Draws the open menu and its submenus over the whole shell, with a click-outside catcher.
 struct SereinMenuLayer: View {
-  @ObservedObject private var center = SereinMenuCenter.shared
-  @Environment(\.palette) var p
-  @Environment(\.accessibilityReduceMotion) var systemReduceMotion
-  @Environment(\.sereinReducedEffects) var previewReducedEffects
-  var reduceMotion: Bool { systemReduceMotion || previewReducedEffects }
+  var center: SereinMenuCenter? = nil
+  @Environment(\.sereinMenuCenter) private var envCenter
   var body: some View {
-    GeometryReader { geometry in
-      if let shown = center.presented {
-        let frames = Self.frames(center: center, shown: shown, size: geometry.size)
-        ZStack(alignment: .topLeading) {
-          Color.black.opacity(0.001).contentShape(Rectangle())
-            .onTapGesture { center.close() }
-            .accessibilityHidden(true)
-          ForEach(Array(frames.enumerated()), id: \.offset) { level, frame in
-            panel(level: level, label: level == 0 ? shown.label : center.items(level: level - 1)[center.path[level - 1]].title)
-              .frame(width: frame.width, height: frame.height)
-              .offset(x: frame.minX, y: frame.minY)
-              .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
-          }
-        }.frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
-      }
-    }.animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: center.presented?.trigger)
+    SereinMenuLayerBody(center: center ?? envCenter)
   }
 
   /// Each level's frame: the root under its trigger (above it when there is no room), each
@@ -387,6 +411,32 @@ struct SereinMenuLayer: View {
       out.append(CGRect(x: x, y: y, width: width, height: height))
     }
     return out
+  }
+}
+
+private struct SereinMenuLayerBody: View {
+  @ObservedObject var center: SereinMenuCenter
+  @Environment(\.palette) var p
+  @Environment(\.accessibilityReduceMotion) var systemReduceMotion
+  @Environment(\.sereinReducedEffects) var previewReducedEffects
+  var reduceMotion: Bool { systemReduceMotion || previewReducedEffects }
+  var body: some View {
+    GeometryReader { geometry in
+      if let shown = center.presented {
+        let frames = SereinMenuLayer.frames(center: center, shown: shown, size: geometry.size)
+        ZStack(alignment: .topLeading) {
+          Color.black.opacity(0.001).contentShape(Rectangle())
+            .onTapGesture { center.close() }
+            .accessibilityHidden(true)
+          ForEach(Array(frames.enumerated()), id: \.offset) { level, frame in
+            panel(level: level, label: level == 0 ? shown.label : center.items(level: level - 1)[center.path[level - 1]].title)
+              .frame(width: frame.width, height: frame.height)
+              .offset(x: frame.minX, y: frame.minY)
+              .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.98, anchor: .top)))
+          }
+        }.frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+      }
+    }.animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: center.presented?.trigger)
   }
 
   func panel(level: Int, label: String) -> some View {

@@ -568,8 +568,9 @@ extension View {
   func hoverWash<S: Shape>(in shape: S) -> some View { modifier(HoverWash(shape: shape)) }
 }
 struct PrimaryButton: ButtonStyle {
+  var destructive = false
   func makeBody(configuration: Configuration) -> some View {
-    ButtonSurface(pressed: configuration.isPressed, primary: true) {
+    ButtonSurface(pressed: configuration.isPressed, primary: true, destructive: destructive) {
       configuration.label.font(UIStyle.font(13, weight: .medium))
     }
   }
@@ -623,6 +624,7 @@ private struct ButtonSurface<Content: View>: View {
   var pressed: Bool
   var primary: Bool
   var bordered = false
+  var destructive = false
   @ViewBuilder var content: () -> Content
   @State private var hovered = false
   @Environment(\.palette) var p
@@ -638,10 +640,10 @@ private struct ButtonSurface<Content: View>: View {
       .font(UIStyle.font(13, weight: primary ? .medium : .regular)).tracking(pill ? 0.1 : 0)
       .padding(.horizontal, pill ? 12 : 6).padding(.vertical, pill ? 0 : 4).frame(minHeight: pill ? 30 : nil)
       .contentShape(shape)
-      .foregroundStyle(primary ? p.onSolid : bordered || hovered ? p.ink : p.secondary)
+      .foregroundStyle(primary ? (destructive ? Color.white : p.onSolid) : bordered || hovered ? p.ink : p.secondary)
       .background(
         primary
-          ? p.solid.opacity(pressed ? 0.8 : 1)
+          ? (destructive ? p.danger : p.solid).opacity(pressed ? 0.8 : 1)
           : bordered ? (pressed || hovered ? p.selected : p.track)
           : (pressed ? p.selected : hovered ? p.hover : Color.clear),
         in: shape
@@ -907,5 +909,101 @@ struct AmbientBackground: View {
   @Environment(\.palette) var p
   var body: some View {
     p.sidebar.allowsHitTesting(false).accessibilityHidden(true)
+  }
+}
+
+/// Modal confirmation card overlay styled with Serein's palette, replacing native alerts and
+/// confirmation dialogs inside Serein windows and sheets.
+struct SereinConfirmDialog: View {
+  var title: String
+  var message: String? = nil
+  var confirmTitle: String = "Confirm"
+  var cancelTitle: String = "Cancel"
+  var destructive: Bool = false
+  var cancel: () -> Void
+  var confirm: () -> Void
+  @Environment(\.palette) private var p
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
+    VStack(alignment: .leading, spacing: 12) {
+      Text(title).font(UIStyle.font(15, weight: .semibold)).foregroundStyle(p.ink)
+        .fixedSize(horizontal: false, vertical: true)
+      if let message, !message.isEmpty {
+        Text(message).font(UIStyle.meta).foregroundStyle(p.secondary)
+          .fixedSize(horizontal: false, vertical: true)
+      }
+      HStack(spacing: 8) {
+        Spacer(minLength: 0)
+        Button(cancelTitle, action: cancel).buttonStyle(QuietButton()).keyboardShortcut(.cancelAction)
+        Button(confirmTitle, action: confirm).buttonStyle(PrimaryButton(destructive: destructive))
+          .keyboardShortcut(.defaultAction)
+      }.padding(.top, 4)
+    }
+    .padding(20)
+    .frame(width: 360, alignment: .leading)
+    .background(shape.fill(p.panel))
+    .overlay(shape.strokeBorder(p.line, lineWidth: UIStyle.hairline))
+    .clipShape(shape)
+    .shadow(color: p.shadow(0.28), radius: 18, y: 10)
+    .accessibilityElement(children: .contain)
+    .accessibilityAddTraits(.isModal)
+  }
+}
+
+private struct SereinConfirmModifier: ViewModifier {
+  var title: String
+  @Binding var isPresented: Bool
+  var message: String?
+  var confirmTitle: String
+  var cancelTitle: String
+  var destructive: Bool
+  var onConfirm: () -> Void
+  @Environment(\.palette) private var p
+  @Environment(\.reducesMotion) private var reduceMotion
+
+  func body(content: Content) -> some View {
+    content
+      .overlay {
+        if isPresented {
+          ZStack {
+            p.scrim.ignoresSafeArea().contentShape(Rectangle())
+              .onTapGesture { isPresented = false }
+              .accessibilityHidden(true)
+            SereinConfirmDialog(
+              title: title,
+              message: message,
+              confirmTitle: confirmTitle,
+              cancelTitle: cancelTitle,
+              destructive: destructive,
+              cancel: { isPresented = false },
+              confirm: {
+                isPresented = false
+                onConfirm()
+              }
+            )
+            .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.97)))
+          }
+        }
+      }
+      .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isPresented)
+  }
+}
+
+extension View {
+  /// Presents a Serein confirmation card over the current view hierarchy.
+  func sereinConfirm(
+    _ title: String,
+    isPresented: Binding<Bool>,
+    message: String? = nil,
+    confirmTitle: String = "Confirm",
+    cancelTitle: String = "Cancel",
+    destructive: Bool = false,
+    onConfirm: @escaping () -> Void
+  ) -> some View {
+    modifier(SereinConfirmModifier(
+      title: title, isPresented: isPresented, message: message,
+      confirmTitle: confirmTitle, cancelTitle: cancelTitle,
+      destructive: destructive, onConfirm: onConfirm))
   }
 }

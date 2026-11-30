@@ -464,6 +464,7 @@ private struct ConnectOwnSheet: View {
       }
     }
     .padding(20).frame(width: 480)
+    .sereinMenuHost()
     .onAppear {
       for profile in relay.team.profiles { _ = host.computer(for: profile.id) }
       aliases = SSHAliasFile.load()

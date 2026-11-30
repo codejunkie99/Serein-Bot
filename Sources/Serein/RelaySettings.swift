@@ -1308,6 +1308,7 @@ private struct ReminderEditor: View {
       }
     }.padding(24).frame(width: UIStyle.wide(520)).background(p.panel).foregroundStyle(p.ink).font(UIStyle.body)
       .buttonStyle(QuietButton()).controlSize(.small).tint(p.accent).toggleStyle(SettingsToggleStyle())
+      .sereinMenuHost()
   }
 
   private func save() {

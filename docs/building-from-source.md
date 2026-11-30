@@ -11,8 +11,8 @@
 ## Build
 
 ```sh
-git clone https://github.com/codejunkie99/SereinBot.git
-cd SereinBot
+git clone https://github.com/codejunkie99/Serein-Bot.git
+cd Serein-Bot
 bash scripts/build.sh
 python3 scripts/verify_package.py
 open dist/Serein.app

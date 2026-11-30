@@ -214,3 +214,202 @@ struct SettingsLoading: View {
     }
   }
 }
+
+/// Generic pill/segmented selector styled with Serein's palette.
+struct SereinSegmentedPicker<SelectionValue: Hashable>: View {
+  var title: String? = nil
+  @Binding var selection: SelectionValue
+  var options: [(value: SelectionValue, label: String)]
+  @Environment(\.palette) private var p
+  @Environment(\.reducesMotion) private var reduceMotion
+
+  init(_ title: String? = nil, selection: Binding<SelectionValue>, options: [(value: SelectionValue, label: String)]) {
+    self.title = title
+    self._selection = selection
+    self.options = options
+  }
+
+  init(_ title: String? = nil, selection: Binding<SelectionValue>, choices: [SettingsChoice<SelectionValue>]) {
+    self.title = title
+    self._selection = selection
+    self.options = choices.map { ($0.value, $0.label) }
+  }
+
+  var body: some View {
+    let outer = RoundedRectangle(cornerRadius: 8, style: .continuous)
+    let inner = RoundedRectangle(cornerRadius: UIStyle.controlRadius, style: .continuous)
+    HStack(spacing: 2) {
+      ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+        let selected = selection == option.value
+        Button {
+          selection = option.value
+        } label: {
+          Text(option.label)
+            .font(UIStyle.font(13, weight: selected ? .medium : .regular))
+            .foregroundStyle(selected ? p.ink : p.secondary)
+            .lineLimit(1)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .frame(maxWidth: .infinity)
+            .background(selected ? p.card : .clear, in: inner)
+            .overlay(inner.strokeBorder(selected ? p.line : .clear, lineWidth: UIStyle.hairline))
+            .shadow(color: selected ? p.shadow(0.14) : .clear, radius: 2, y: 1)
+            .contentShape(inner)
+        }
+        .buttonStyle(.pressable)
+        .accessibilityLabel(option.label)
+        .accessibilityAddTraits(selected ? .isSelected : [])
+      }
+    }
+    .padding(2)
+    .background(p.track, in: outer)
+    .overlay(outer.strokeBorder(p.line, lineWidth: UIStyle.hairline))
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: selection)
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel(title ?? "Selection")
+  }
+}
+
+/// Selectable card control styled with Serein's `p.card`, `p.selected`, and `p.accent`.
+struct SereinChoiceCard<Content: View>: View {
+  var selected: Bool
+  var action: () -> Void
+  @ViewBuilder var content: () -> Content
+  @State private var hovered = false
+  @Environment(\.palette) private var p
+  @Environment(\.reducesMotion) private var reduceMotion
+
+  var body: some View {
+    let shape = RoundedRectangle(cornerRadius: UIStyle.panelRadius, style: .continuous)
+    Button(action: action) {
+      content()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(selected ? p.selected : hovered ? p.hover : p.card, in: shape)
+        .overlay(shape.strokeBorder(selected ? p.accent : p.line, lineWidth: selected ? 1.5 : UIStyle.hairline))
+        .contentShape(shape)
+    }
+    .buttonStyle(.pressable)
+    .keyboardFocusRing(shape)
+    .onHover { hovered = $0 }
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: selected)
+    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hovered)
+    .accessibilityAddTraits(selected ? .isSelected : [])
+  }
+}
+
+/// Selectable radio group styled with Serein's `p.card`, `p.selected`, and `p.accent`.
+struct SereinRadioGroup<SelectionValue: Hashable>: View {
+  var title: String? = nil
+  @Binding var selection: SelectionValue
+  var options: [(value: SelectionValue, label: String, detail: String?)]
+  var axis: Axis = .vertical
+  @Environment(\.palette) private var p
+
+  init(
+    _ title: String? = nil,
+    selection: Binding<SelectionValue>,
+    axis: Axis = .vertical,
+    options: [(value: SelectionValue, label: String, detail: String?)]
+  ) {
+    self.title = title
+    self._selection = selection
+    self.axis = axis
+    self.options = options
+  }
+
+  init(
+    _ title: String? = nil,
+    selection: Binding<SelectionValue>,
+    axis: Axis = .vertical,
+    options: [(value: SelectionValue, label: String)]
+  ) {
+    self.title = title
+    self._selection = selection
+    self.axis = axis
+    self.options = options.map { ($0.value, $0.label, nil) }
+  }
+
+  var body: some View {
+    Group {
+      if axis == .horizontal {
+        HStack(alignment: .top, spacing: 12) { rows }
+      } else {
+        VStack(alignment: .leading, spacing: 8) { rows }
+      }
+    }
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel(title ?? "Options")
+  }
+
+  @ViewBuilder private var rows: some View {
+    ForEach(Array(options.enumerated()), id: \.offset) { _, option in
+      let selected = selection == option.value
+      Button {
+        selection = option.value
+      } label: {
+        HStack(alignment: .top, spacing: 8) {
+          ZStack {
+            Circle()
+              .strokeBorder(selected ? p.accent : p.line, lineWidth: selected ? 4.5 : 1.5)
+              .frame(width: 15, height: 15)
+            if selected {
+              Circle().fill(p.onSolid).frame(width: 5, height: 5)
+            }
+          }.padding(.top, 2)
+          VStack(alignment: .leading, spacing: 2) {
+            Text(option.label).font(UIStyle.body).foregroundStyle(p.ink)
+            if let detail = option.detail {
+              Text(detail).role(.meta).fixedSize(horizontal: false, vertical: true)
+            }
+          }
+        }
+        .padding(.vertical, 4)
+        .padding(.horizontal, 6)
+        .background(selected ? p.selected.opacity(0.6) : .clear, in: RoundedRectangle(cornerRadius: UIStyle.controlRadius))
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(.pressable)
+      .hoverWash(in: RoundedRectangle(cornerRadius: UIStyle.controlRadius))
+      .accessibilityLabel(option.detail.map { "\(option.label), \($0)" } ?? option.label)
+      .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+  }
+}
+
+/// Shared sheet frame with a fixed header, scrolling body, fixed footer, and Serein's menu host
+/// and control styles baked in.
+struct SereinSheet<Content: View, Footer: View>: View {
+  var title: String
+  var subtitle: String? = nil
+  var back: (() -> Void)? = nil
+  var backTitle = "‹ New team"
+  @ViewBuilder var footer: () -> Footer
+  @ViewBuilder var content: () -> Content
+  @Environment(\.palette) var p
+  var body: some View {
+    VStack(alignment: .leading, spacing: 0) {
+      VStack(alignment: .leading, spacing: 4) {
+        if let back {
+          Button(action: back) { Text(backTitle).font(UIStyle.meta).foregroundStyle(p.secondary) }
+            .buttonStyle(.pressable).keyboardShortcut("[", modifiers: .command)
+            .accessibilityLabel("Back")
+        }
+        Text(title).role(.title).lineLimit(1).accessibilityAddTraits(.isHeader)
+        if let subtitle { Text(subtitle).role(.meta) }
+      }.padding(.horizontal, 24).padding(.top, 22).padding(.bottom, 16)
+      ScrollView {
+        VStack(alignment: .leading, spacing: 16, content: content).padding(.horizontal, 24).padding(.bottom, 16)
+          .frame(maxWidth: .infinity, alignment: .leading)
+      }.scrollBounceBehavior(.basedOnSize)
+      Rectangle().fill(p.line).frame(height: 1)
+      HStack(spacing: 8) { footer() }.padding(.horizontal, 24).frame(height: 52)
+    }
+    .sereinMenuHost()
+    .environment(\.palette, p)
+    .buttonStyle(QuietButton())
+    .toggleStyle(SettingsToggleStyle())
+  }
+}
+
+typealias SheetFrame = SereinSheet

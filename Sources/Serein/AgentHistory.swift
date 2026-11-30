@@ -269,6 +269,7 @@ struct AgentHistoryView: View {
       Spacer(minLength: 0)
     }.padding(24).frame(minWidth: 680, minHeight: 480).frame(width: 760, height: 580)
       .foregroundStyle(p.ink).background(p.panel)
+      .sereinMenuHost()
       .onAppear { refresh() }
       .onChange(of: browser.behaviorHistoryPreparing) { _, preparing in if !preparing { refresh() } }
       .alert("Clear agent history?", isPresented: $confirmClear) {

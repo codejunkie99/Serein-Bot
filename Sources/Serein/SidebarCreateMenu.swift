@@ -6,6 +6,14 @@ import SwiftUI
 struct SidebarCreateItems: View {
   /// The tooltip and the accessibility label of either +.
   static let label = "New Serein or team"
+  @SereinMenuBuilder static func menuItems() -> [SereinMenuItem] {
+    SereinMenuItem.action("New Serein", icon: "person.badge.plus") {
+      NotificationCenter.default.post(name: AssistantSidebarState.newAssistant, object: nil)
+    }
+    SereinMenuItem.action("New team", icon: "person.2") {
+      TeamSheets.shared.present(.newTeam(.home))
+    }
+  }
   var body: some View {
     Button("New Serein", systemImage: "person.badge.plus") {
       NotificationCenter.default.post(name: AssistantSidebarState.newAssistant, object: nil)
@@ -22,18 +30,15 @@ struct RailCreateTile: View {
   @State private var hovered = false
   @Environment(\.palette) private var p
   var body: some View {
-    Menu {
-      SidebarCreateItems()
+    SereinMenuButton(SidebarCreateItems.label, help: "\(SidebarCreateItems.label) · ⌃⌘N for a new Serein", leading: true) {
+      SidebarCreateItems.menuItems()
     } label: {
       SidebarRowLabel(SidebarCreateItems.label) {
         InterfaceIcon(systemName: "plus", size: 16).foregroundStyle(hovered ? p.ink : p.secondary)
       }
     }
-    .menuStyle(.button).menuIndicator(.hidden)
     .buttonStyle(AssistantListRowStyle(selected: false, hovered: hovered, selection: selection, fitsContent: true))
     .sidebarRailCentred(true)
     .onHover { hovered = $0 }
-    .help("\(SidebarCreateItems.label) · ⌃⌘N for a new Serein")
-    .accessibilityLabel(SidebarCreateItems.label)
   }
 }

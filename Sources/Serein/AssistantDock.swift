@@ -186,6 +186,7 @@ struct AssistantDockRail: View {
     .environment(\.palette, p)
     .foregroundStyle(p.ink)
     .tint(p.solid)
+    .sereinMenuHost()
   }
 
   private func status(_ profile: RelayProfile) -> SereinStatus {
@@ -292,6 +293,7 @@ struct AssistantDockChat: View {
     .environment(\.palette, p)
     .foregroundStyle(p.ink)
     .tint(p.solid)
+    .sereinMenuHost()
   }
 
   // MARK: header
@@ -309,14 +311,13 @@ struct AssistantDockChat: View {
         Text(status.words).font(UIStyle.meta).foregroundStyle(status == .needsYou ? p.warning : p.secondary).lineLimit(1)
       }
       Spacer(minLength: 8)
-      Menu {
-        Button("Open in Serein") { openInWindow() }
-        Button("\(name)’s Settings…") { RelayController.shared?.openSettings("Relay") }
+      SereinMenuButton("More") {
+        SereinMenuItem.action("Open in Serein") { openInWindow() }
+        SereinMenuItem.action("\(name)’s Settings…") { RelayController.shared?.openSettings("Relay") }
       } label: {
-        InterfaceIcon(systemName: "ellipsis", size: 13).foregroundStyle(p.secondary).frame(width: 28, height: 28)
-      }
-      .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-      .accessibilityLabel("More")
+        InterfaceIcon(systemName: "ellipsis", size: 13).foregroundStyle(p.secondary)
+          .frame(width: 28, height: 28).contentShape(Rectangle())
+      }.buttonStyle(AssistantPressStyle())
       Button { dock.closeChat() } label: {
         InterfaceIcon(systemName: "xmark", size: 12).foregroundStyle(p.secondary).frame(width: 28, height: 28)
           .contentShape(Rectangle())

@@ -44,9 +44,9 @@ Serein is a personal assistant for your Mac. It runs the AI apps you already use
 
 - **Ask in your own words.** Press <kbd>⌘E</kbd> and type. Pick the model and how much it thinks.
 - **Use the AI plan you have.** Claude Code, Codex, Cursor Agent, OpenCode, Gemini CLI, Grok, Pi and Oh My Pi, or a local model through Ollama or LM Studio.
-- **Three tasks at once.** Each task runs in its own process with its own permissions.
+- **Three concurrent tasks at once.** You can create as many assistants and teams as you need, while up to three tasks run concurrently, each in its own process with its own permissions.
 - **Undo any turn.** Serein snapshots each turn of a project in a private Git ref, so Undo puts the turn back.
-- **You set what it asks about.** Choose Every step, Only risky steps or Allow all. Paying always stays with you.
+- **You set what it asks about.** New installs start on Allow all, or choose Only risky steps or Every step. At Allow all, Serein only pays sites you named unless you add a rule to ask.
 - **Stays on your Mac.** History, projects and conversations are stored in your Library folder.
 - **Plugins.** Add a skill or a tool. See the [plugin guide](docs/PLUGINS-GUIDE.md).
 
@@ -80,8 +80,8 @@ Details in [Permissions and safety](docs/permissions-and-safety.md).
 You need macOS 14 or later, the Xcode command-line tools, Swift and Python 3.
 
 ```sh
-git clone https://github.com/codejunkie99/SereinBot.git
-cd SereinBot
+git clone https://github.com/codejunkie99/Serein-Bot.git
+cd Serein-Bot
 bash scripts/build.sh
 python3 scripts/verify_package.py
 open dist/Serein.app

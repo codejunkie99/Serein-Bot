@@ -619,4 +619,36 @@ struct TeamMenuItems: View {
     Divider()
     Button("Delete Team…", role: .destructive) { AssistantConfirm.deleteTeam(relay, group) }
   }
+
+  @SereinMenuBuilder static func sereinItems(
+    relay: RelayOrchestrator, group: AssistantGroup, rename: @escaping () -> Void
+  ) -> [SereinMenuItem] {
+    let candidates = relay.team.profiles.filter { !group.memberIDs.contains($0.id) }
+    SereinMenuItem.action("Open Team Chat") { relay.openTeam(group.id) }
+    SereinMenuItem.action("Rename…") { rename() }
+    SereinMenuItem.submenu("Add Assistant") {
+      for profile in candidates {
+        SereinMenuItem.action(profile.name) { relay.addToTeam(profile.id, group.id) }
+      }
+      if !candidates.isEmpty { SereinMenuItem.divider }
+      SereinMenuItem.action("New Serein…") {
+        NotificationCenter.default.post(name: AssistantSidebarState.newAssistant, object: nil)
+      }
+    }
+    SereinMenuItem.submenu("Lead") {
+      for id in group.memberIDs {
+        SereinMenuItem.action(relay.profileName(id), checked: group.leadID == id) {
+          relay.setLead(id, of: group.id)
+        }
+      }
+      SereinMenuItem.divider
+      SereinMenuItem.action("No Lead", checked: group.leadID == nil) {
+        relay.setLead(nil, of: group.id)
+      }
+    }
+    SereinMenuItem.action("Duplicate Team…") { TeamSheets.shared.present(.newTeam(.duplicate(group.id))) }
+    SereinMenuItem.action("Export Team…") { relay.exportTeam(group.id) }
+    SereinMenuItem.divider
+    SereinMenuItem.action("Delete Team…", destructive: true) { AssistantConfirm.deleteTeam(relay, group) }
+  }
 }
