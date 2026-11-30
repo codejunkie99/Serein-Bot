@@ -553,8 +553,9 @@ import SereinCore
         {
           return .insertText(text)
         }
-        if settable(element, kAXValueAttribute) { return .setValue(text) }
-        return .pidText(text, element)
+        // Never overwrite a multi-line AXTextArea via whole-document AXValue replacement when
+        // insertion cannot be verified; fall back to foreground instead.
+        throw foreground
       }
       if settable(element, kAXValueAttribute) { return .setValue(text) }
       if settable(element, kAXSelectedTextAttribute), settable(element, kAXSelectedTextRangeAttribute) {

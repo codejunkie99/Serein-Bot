@@ -272,6 +272,50 @@ final class ShellTransport {
       throw SereinError.invalid("Could not build SSH arguments for device '\(device.name)'.")
     }
 
+    return try await runSSH(arguments: args, timeout: timeout)
+  }
+
+  /// Pins a brand-new SSH device's host key into `devices/known_hosts` on first connection using
+  /// an unauthenticated scratch scan (`scan: true`), matching `SSHLink.scan` + `SSHLink.store`.
+  /// Never overwrites an already-pinned host key so subsequent key changes fail closed.
+  func ensureHostKeyEnrolled(device: Device, libraryRoot: URL, timeout: TimeInterval = 15) async throws {
+    let target = try sshTarget(for: device)
+    let knownURL = knownHostsURL(in: libraryRoot)
+    let alias = hostAlias(for: device.id)
+    let existingText = SafeFileRead.regularFile(knownURL.path, limit: 4_000_000)
+      .map { String(decoding: $0, as: UTF8.self) } ?? ""
+    if SSHHostKeys.keys(in: existingText, host: alias).first != nil {
+      return
+    }
+    let dir = knownURL.deletingLastPathComponent()
+    let scratch = dir.appendingPathComponent("scan-\(UUID().uuidString)")
+    guard FileManager.default.createFile(atPath: scratch.path, contents: Data(), attributes: [.posixPermissions: 0o600]) else {
+      throw SereinError.invalid("Could not prepare host key scan file for device '\(device.name)'.")
+    }
+    defer { try? FileManager.default.removeItem(at: scratch) }
+    guard let remote = SSHInvocation.remote(["true"]),
+      let args = SSHInvocation.arguments(
+        target: target,
+        hostAlias: alias,
+        knownHosts: scratch.path,
+        scan: true,
+        remote: remote
+      )
+    else {
+      throw SereinError.invalid("Could not build SSH host key scan arguments for device '\(device.name)'.")
+    }
+    _ = try? await runSSH(arguments: args, timeout: timeout)
+    let scannedText = SafeFileRead.regularFile(scratch.path, limit: 1_000_000)
+      .map { String(decoding: $0, as: UTF8.self) } ?? ""
+    guard let key = SSHHostKeys.keys(in: scannedText, host: alias).first else {
+      throw SereinError.invalid("Could not verify SSH host key for \(target.destination).")
+    }
+    let updated = SSHHostKeys.replacing(existingText, host: alias, with: key)
+    try Data(updated.utf8).write(to: knownURL, options: .atomic)
+    try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: knownURL.path)
+  }
+
+  private func runSSH(arguments args: [String], timeout: TimeInterval) async throws -> ShellExecResult {
     return try await withCheckedThrowingContinuation { continuation in
       let lock = NSLock()
       var stdoutData = Data()
@@ -330,6 +374,7 @@ final class ShellTransport {
   }
 
   func probe(device: Device, libraryRoot: URL) async throws -> DeviceProbeResult {
+    try await ensureHostKeyEnrolled(device: device, libraryRoot: libraryRoot, timeout: 15)
     let result = try await exec(device: device, command: DeviceProbeResult.command, libraryRoot: libraryRoot, timeout: 15)
     return DeviceProbeResult.evaluate(stdout: result.stdout, exitCode: result.exitCode, attempts: 1)
   }

@@ -978,8 +978,8 @@ private struct SereinConfirmModifier: ViewModifier {
               destructive: destructive,
               cancel: { isPresented = false },
               confirm: {
-                isPresented = false
                 onConfirm()
+                isPresented = false
               }
             )
             .transition(reduceMotion ? .identity : .opacity.combined(with: .scale(scale: 0.97)))

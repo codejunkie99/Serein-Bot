@@ -403,6 +403,18 @@ enum DeviceChecks {
     let uniqueIDs = Array(Set(repeatedTemplates.flatMap(SecretVault.placeholderIDs))).sorted()
     try check(uniqueIDs == ["api-tok"], "Duplicate secret placeholders deduplicate cleanly before Keychain read")
 
+    // 13. PR #23 round-4 regression: config tools stay in cleanTools while external readers stay out
+    let configTools = [
+      "assistant_op", "device_connect_card", "device_add", "device_switch",
+      "device_remove", "device_provider_register", "capability_detect", "capability_register",
+    ]
+    let externalTools = ["device_probe", "device_exec", "cap:stripe.charge"]
+    let cleanOK = await MainActor.run {
+      configTools.allSatisfy { RelayOrchestrator.cleanTools.contains($0) }
+        && externalTools.allSatisfy { !RelayOrchestrator.cleanTools.contains($0) }
+    }
+    try check(cleanOK, "RelayOrchestrator.cleanTools keeps config tools clean and external readers fenced")
+
     return results
   }
 }
