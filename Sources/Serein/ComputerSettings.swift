@@ -19,7 +19,6 @@ struct ComputerSettings: View {
   @State private var deletingImage = false
   @State private var moving: (computer: ComputerHost.Computer, to: ComputerPlace)?
   @State private var removing: ComputerHost.Computer?
-  @State private var connecting = false
   @Environment(\.palette) var p
 
   /// The Remove dialog's message, built in typed steps (one concatenation is too much for the
@@ -37,7 +36,7 @@ struct ComputerSettings: View {
       if let notice = host.notice {
         Text(notice).role(.meta).accessibilityAddTraits(.updatesFrequently)
       }
-      RegisteredDevicesSection(connecting: $connecting)
+      RegisteredDevicesSection()
       VStack(alignment: .leading, spacing: 8) {
         SettingsCaption("Each assistant's computer", info: Self.computersInfo)
         if let relay = RelayController.shared?.relay {
@@ -46,17 +45,13 @@ struct ComputerSettings: View {
           Text("Serein is not set up yet.").role(.meta)
         }
       }
-      // Where computers run and Docker's limits are set up once (docs/demos/simple-settings.decision.md):
-      // folded, with every switch that loosens an assistant's computer still in view above.
-      SettingsAdvanced(page: "Computer", count: 8) {
+      // Local runtimes and Docker limits folded under Advanced; cloud & SSH VMs connect in chat.
+      SettingsAdvanced(page: "Computer", count: 2) {
       VStack(alignment: .leading, spacing: 8) {
-        SettingsCaption("Where computers run", info: Self.placesInfo)
+        SettingsCaption("Local runtimes", info: Self.placesInfo)
         VStack(spacing: 0) {
           BuiltInPlace()
           DockerPlace()
-          E2BPlace()
-          DaytonaPlace()
-          OwnPlace(connecting: $connecting)
         }.frame(maxWidth: .infinity, alignment: .leading).settingsCard()
       }
       VStack(alignment: .leading, spacing: 8) {
@@ -104,9 +99,6 @@ struct ComputerSettings: View {
     ) {
       if let computer = removing { Task { await host.setPlace(host.homePlace(computer), for: computer) } }
       removing = nil
-    }
-    .sheet(isPresented: $connecting) {
-      AddDeviceSheet(threadID: nil) { connecting = false }.environment(\.palette, p)
     }
     .sereinConfirm(
       "Delete the computer's image?",
@@ -427,9 +419,9 @@ private struct OwnRow: View {
   }
 }
 
-/// Registered devices from `DeviceHost.shared` with live state dots, quick probe, and `+ Add computer or VM…`.
+/// Registered devices from `DeviceHost.shared` with live state dots, quick probe, and
+/// a handoff button that opens the inline `DeviceConnectCard` in chat.
 private struct RegisteredDevicesSection: View {
-  @Binding var connecting: Bool
   @ObservedObject private var deviceHost = DeviceHost.shared
   @State private var probingID: String?
   @Environment(\.palette) private var p
@@ -439,9 +431,14 @@ private struct RegisteredDevicesSection: View {
       HStack {
         SettingsCaption("Registered devices")
         Spacer()
-        Button("+ Add computer or VM…") { connecting = true }
-          .buttonStyle(QuietButton())
-          .accessibilityLabel("Add computer or VM")
+        Button("Connect cloud or SSH VM in chat…") {
+          let threadID = RelayOrchestrator.shared?.threadID ?? ""
+          RelayController.shared?.relay.browser.showSettings = false
+          SereinRouter.home()
+          DeviceConnectCenter.shared.open(in: threadID)
+        }
+        .buttonStyle(QuietButton())
+        .accessibilityLabel("Connect cloud or SSH VM in chat")
       }
       if deviceHost.devices.isEmpty {
         Text("No devices registered yet.")
@@ -854,113 +851,6 @@ private struct HostedKeyFields: View {
       Spacer()
       Button("Check") { Task { await check() } }.disabled(!account.hasKey)
         .help("Ask \(account.provider) whether the key works; this starts nothing").accessibilityLabel("Check the \(account.provider) key")
-    }
-  }
-}
-
-/// The E2B account: the key, its status line, the template computers are made from, and what
-/// Serein cannot do there.
-private struct E2BPlace: View {
-  @ObservedObject private var account = E2BAccount.shared
-  @AppStorage(E2BWire.templateKey) private var template = E2BWire.defaultTemplate
-  @Environment(\.palette) var p
-
-  var body: some View {
-    SettingsListRow(
-      name: "E2B", badge: "Paid · your account",
-      status: account.status ?? (account.hasKey ? "Key saved · template \(template)" : "No key"),
-      statusTint: account.hasKey ? p.success : nil
-    ) {
-      BrandLogo(.e2b)
-    } trailing: {
-      EmptyView()
-    } live: {
-      EmptyView()
-    } details: {
-      HostedKeyFields(account: account) { await account.check() }
-      HStack {
-        Text("Template")
-        Spacer()
-        TextField(E2BWire.defaultTemplate, text: $template).textFieldStyle(.serein).frame(width: 200)
-          .accessibilityLabel("E2B template Serein's computers are made from")
-      }
-      HStack {
-        Text("Build once with e2b template create.")
-          .role(.meta).fixedSize(horizontal: false, vertical: true)
-        Spacer()
-        Button("Show Recipe") {
-          if let folder = ComputerHost.shared.recipeFolder() { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
-        }.accessibilityLabel("Show a copy of Serein's computer recipe in Finder")
-      }
-      SettingsHelp(
-        text: "Runs on E2B's servers under your account. It may cost money; the first start asks you. Your key stays in this Mac's Keychain.",
-        more: "Choose E2B for an assistant below to run its computer on E2B's servers under your own account; it may cost money there, and the first start asks you. Its internet goes through this Mac unless you turn on E2B's own for it, and each start Serein checks from inside that it cannot reach the internet on its own; a template from an older Serein cannot be checked: rebuild it from the folder Show Recipe opens, then Reset the computer. Its public addresses stay off. Your key stays in this Mac's Keychain and never goes into the computer. Not on E2B: memory and processor limits (the template sets them), adding your saved API tokens to its requests, and a cost figure from E2B (Serein shows its own estimate).")
-    }
-  }
-}
-
-/// The Daytona account: the key, its status line, the snapshot computers are made from, and what
-/// Serein cannot do there.
-private struct DaytonaPlace: View {
-  @ObservedObject private var account = DaytonaAccount.shared
-  @AppStorage(DaytonaWire.snapshotKey) private var snapshot = DaytonaWire.defaultSnapshot
-  @Environment(\.palette) var p
-
-  var body: some View {
-    SettingsListRow(
-      name: "Daytona", badge: "Paid · your account",
-      status: account.status ?? (account.hasKey ? "Key saved · snapshot \(snapshot)" : "No key"),
-      statusTint: account.hasKey ? p.success : nil
-    ) {
-      BrandLogo(.daytona)
-    } trailing: {
-      EmptyView()
-    } live: {
-      EmptyView()
-    } details: {
-      HostedKeyFields(account: account) { await account.check() }
-      HStack {
-        Text("Snapshot")
-        Spacer()
-        TextField(DaytonaWire.defaultSnapshot, text: $snapshot).textFieldStyle(.serein).frame(width: 200)
-          .accessibilityLabel("Daytona snapshot Serein's computers are made from")
-      }
-      HStack {
-        Text("Build serein-computer snapshot in Daytona.")
-          .role(.meta).fixedSize(horizontal: false, vertical: true)
-        Spacer()
-        Button("Show Recipe") {
-          if let folder = ComputerHost.shared.recipeFolder() { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
-        }.accessibilityLabel("Show a copy of Serein's computer recipe in Finder")
-      }
-      // Kept in view: a key's reach is the one thing to decide before pasting it.
-      Text("Use a dedicated Serein organization.")
-        .font(UIStyle.meta).foregroundStyle(p.warning).fixedSize(horizontal: false, vertical: true)
-      SettingsHelp(
-        text: "Runs on Daytona's servers under your account, as a Linux VM. It may cost money; the first start asks you. Your key stays in this Mac's Keychain.",
-        more: "Choose Daytona for an assistant below to run its computer on Daytona's servers under your own account, as a Linux VM; it may cost money there, and the first start asks you. Use a Daytona organization just for Serein. A Daytona key reaches every computer in its organization. Its internet goes through this Mac, which Daytona allows only on its Tiers 3 and 4; on Tiers 1 and 2 Serein refuses that. You can turn on Daytona's own internet for it instead, held to your list of sites, which Daytona also enforces only on its Tiers 3 and 4: Serein reads it back before use, and also checks from inside a new computer that it cannot reach a site off the list. A computer goes onto a list only when it is made with it: Reset one made with another setting. With Only these sites off (it asks you first) Serein can't limit it. Each start, Serein also checks from inside that the computer cannot reach the internet on its own, and does not use it if it can; a snapshot from an older Serein cannot be checked: rebuild it from the folder Show Recipe opens, then Reset the computer. A computer that had Daytona's own internet goes back through this Mac only after a Reset, which makes a new one. Its preview stays closed. Your key stays in this Mac's Keychain and never goes into the computer. What it cost is Daytona's own report when your key may read it, otherwise Serein's estimate. Not on Daytona: memory and processor limits (the snapshot sets them) and adding your saved API tokens to its requests.")
-    }
-  }
-}
-
-/// The person's own computer or VM, reached with their own SSH setup: Connect your own….
-private struct OwnPlace: View {
-  @Binding var connecting: Bool
-  private var noSerein: Bool { RelayController.shared?.relay == nil }
-
-  var body: some View {
-    SettingsListRow(
-      name: "Your own computer or VM",
-      status: noSerein ? "Set up Serein first." : "Connect over your own SSH."
-    ) {
-      SettingsGlyphTile(systemName: "terminal")
-    } trailing: {
-      Button("Connect…") { connecting = true }
-        .accessibilityLabel("Connect your own computer or VM")
-    } live: {
-      EmptyView()
-    } details: {
-      SettingsHelp(text: "Pick an alias from ~/.ssh/config or type user@host. Serein runs your Mac's own ssh: your keys and passphrases stay with ssh and the macOS ssh-agent, and the first connection shows the machine's host key for you to check. \(OwnCard.network)")
     }
   }
 }

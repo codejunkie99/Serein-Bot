@@ -6,7 +6,7 @@ license: MIT
 
 # Connecting a Computer or Sandbox
 
-When the user asks to connect a new computer, VM, or cloud sandbox provider (known or unknown), follow the 4-rung ladder in order and stop at the lowest-friction rung that works. Never save a device or `SandboxSpec` until `device_probe` passes.
+When the user asks to connect a cloud VM or SSH machine, call `device_connect_card` right in chat so they can pick a provider or enter their key/SSH target in Serein's Keychain-backed UI card (never send them to Settings, and never ask them to paste API keys into plain chat text). For unknown providers, follow the 4-rung ladder below and never save a device or `SandboxSpec` until `device_probe` passes.
 
 ## The 4-Rung Onboarding Ladder
 

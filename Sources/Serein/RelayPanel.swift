@@ -2052,6 +2052,7 @@ struct RelayPanelView: View {
   /// Above the composer: active/recent relay swarm status, the Inbox trigger, the multi-option
   /// Decision Card when decisions wait, and Serein's own task in a Mac app.
   @ViewBuilder private var aboveComposer: some View {
+    DeviceConnectCardSlot(threadID: relay.threadID)
     RelaySwarmStatusStrip(relay: relay, showInbox: $showNeedsYouQueue)
     DecisionCardView(relay: relay) { focused = true }
     // Serein's own task working in a Mac app in the background, with Stop.

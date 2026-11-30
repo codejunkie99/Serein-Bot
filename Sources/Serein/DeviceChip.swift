@@ -10,7 +10,6 @@ struct DeviceChip: View {
 
   @ObservedObject private var deviceHost = DeviceHost.shared
   @AppStorage("serein.device.carryContext") private var carryContext = true
-  @State private var showingAddDevice = false
   @State private var hovered = false
   @Environment(\.palette) private var p
 
@@ -56,8 +55,8 @@ struct DeviceChip: View {
         carryContext.toggle()
       }
       SereinMenuItem.divider
-      SereinMenuItem.action("+ Add computer or VM…", icon: "plus") {
-        showingAddDevice = true
+      SereinMenuItem.action("+ Connect cloud or SSH VM…", icon: "plus") {
+        DeviceConnectCenter.shared.open(in: threadID)
       }
     } label: {
       HStack(spacing: 6) {
@@ -91,12 +90,6 @@ struct DeviceChip: View {
       if deviceHost.devices.isEmpty, let library = RelayController.shared?.relay.browser.library {
         deviceHost.attach(library: library, computerHost: ComputerHost.shared)
       }
-    }
-    .sheet(isPresented: $showingAddDevice) {
-      AddDeviceSheet(threadID: threadID) {
-        showingAddDevice = false
-      }
-      .environment(\.palette, p)
     }
   }
 

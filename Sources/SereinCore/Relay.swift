@@ -23,6 +23,7 @@ public enum RelayTools {
     "sessions_overview", "sessions_list", "session_read",
     "remember", "recall", "chats_search", "forget", "memory_share", "rule_save", "rule_undo", ChatSettings.tool, "instructions_propose", "reminder_create", "reminder_list", "reminder_update", "reminder_cancel", "notify",
     "goal_create", "goal_update",
+    "assistant_op", "device_connect_card", "device_add", "device_switch", "device_remove", "device_provider_register", "device_probe",
     "skill_list", "skill_read", "harness_capabilities", "look_get", "look_set", "look_undo", "look_show",
     "watch_create", "watch_list", "watch_cancel",
     "ask_user", "current_page", "recipe_run", "recipe_update", "team_make", "todo_propose", "setup_offer",
@@ -317,6 +318,28 @@ public enum RelayTools {
         "look_show",
         "Play a state of your look on the hologram for a few seconds so the user sees it: idle, listening, thinking, speaking, working, alert, error, dormant, done, or tour for every state in turn.",
         ["state": string, "seconds": ["type": "integer"]], ["state"]),
+      tool(
+        "assistant_op",
+        "Update an assistant's job, instructions, proactive level, model, active device, or SQLite memory with instant Undo receipt.",
+        ["op": string, "assistant": string, "value": string, "mode": string, "carry_context": ["type": "boolean"]], ["op"]),
+      tool(
+        "device_connect_card",
+        "Show the inline in-chat VM connection card so the user can connect a cloud sandbox (Agent37, E2B, Daytona, Fly Sprites, exe.dev, Modal, Blaxel, etc.) with Keychain-only API key entry or connect an SSH / Tailscale VM.",
+        ["tab": ["type": "string", "enum": ["cloud", "ssh"]], "provider": string], []),
+      tool(
+        "device_provider_register",
+        "Register a custom HTTPS REST SandboxSpec provider after passing mandatory device_probe. Never put plaintext secrets in spec; pass api_key separately so Serein stores it in Keychain.",
+        ["spec": ["type": "object"], "api_key": string], ["spec"]),
+      tool(
+        "device_add",
+        "Add a compute device (shell, rest_spec, mcp, or sandboxed_adapter) after passing mandatory device_probe.",
+        ["name": string, "transport": string, "provider_id": string, "destination": string, "port": ["type": "integer"], "host_alias": string, "api_key": string, "command": ["type": "array", "items": string], "allowed_hosts": ["type": "array", "items": string]], ["name", "transport"]),
+      tool(
+        "device_switch",
+        "Switch the active compute device for this chat thread, optionally carrying workspace context.",
+        ["device_id": string, "carry_context": ["type": "boolean"], "cwd": string, "git_branch": string, "recent_files": ["type": "array", "items": string], "carried_patch": string], ["device_id"]),
+      tool("device_remove", "Remove a non-local compute device by id.", ["device_id": string], ["device_id"]),
+      tool("device_probe", "Run device_probe on an existing device id.", ["device_id": string], ["device_id"]),
     ]
     return base + assistantTools + researchTools + MacFiles.tools + AppPlaces.tools
   }

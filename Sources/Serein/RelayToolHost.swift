@@ -110,6 +110,7 @@ import SereinCore
     case "memory_share": return try await shareMemory(a)
     case ChatSettings.tool: return try await changeSetting(a)
     case "assistant_op": return try await runAssistantOp(a)
+    case "device_connect_card": return openDeviceConnectCard(a)
     case "device_add": return try await addDevice(a)
     case "device_switch": return try await switchDevice(a)
     case "device_remove": return try removeDevice(a)
@@ -1576,6 +1577,23 @@ import SereinCore
     default:
       throw SereinError.invalid("Unsupported assistant_op kind '\(kind)'.")
     }
+  }
+
+  /// Opens the inline in-chat `DeviceConnectCard` on `frame.thread` so the user can connect
+  /// any cloud VM (with Keychain-only API key entry) or SSH/Tailscale VM right in chat.
+  private func openDeviceConnectCard(_ a: [String: Any]) -> [String: Any] {
+    let rawTab = ((a["tab"] as? String) ?? "cloud").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    let tab: DeviceConnectCenter.Tab = (rawTab == "ssh" || rawTab == "ownvm" || rawTab == "own_vm") ? .ownVM : .cloud
+    let provider = ((a["provider"] as? String) ?? (a["provider_id"] as? String))?
+      .trimmingCharacters(in: .whitespacesAndNewlines)
+    let providerID = (provider?.isEmpty == false) ? provider : nil
+    DeviceConnectCenter.shared.open(in: frame.thread, tab: tab, providerID: providerID)
+    return [
+      "ok": true,
+      "thread": frame.thread,
+      "tab": tab == .cloud ? "cloud" : "ssh",
+      "provider": providerID as Any,
+    ]
   }
 
   /// Registers a custom `SandboxSpec` provider: accepts `api_key` separately straight to Keychain,
