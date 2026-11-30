@@ -218,6 +218,35 @@ final class ShellTransport {
     }
   }
 
+  /// Deterministic Docker container name for `ssh-container` isolated SSH devices.
+  static func containerName(for deviceID: String) -> String {
+    let clean = deviceID.lowercased().replacingOccurrences(
+      of: "[^a-z0-9-]+", with: "-", options: .regularExpression
+    ).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    let suffix = clean.isEmpty ? "default" : String(clean.prefix(40))
+    return "serein-\(suffix)"
+  }
+
+  /// Wraps `command` (with optional `cwd`) for direct SSH execution or isolated remote Docker
+  /// container execution when `device.providerID == "ssh-container"`. Never emits backslashes so
+  /// the wrapped shell string stays compatible with `SSHInvocation.remote`.
+  static func wrappedCommand(for device: Device, command: String, cwd: String? = nil) -> String {
+    let baseCommand: String
+    if let cwd, !cwd.isEmpty {
+      let quotedCwd = "'" + cwd.replacingOccurrences(of: "'", with: "'\"'\"'") + "'"
+      baseCommand = "cd \(quotedCwd) && \(command)"
+    } else {
+      baseCommand = command
+    }
+    guard device.providerID == "ssh-container" else { return baseCommand }
+    let name = containerName(for: device.id)
+    let b64 = Data(baseCommand.utf8).base64EncodedString()
+    return "command -v docker >/dev/null 2>&1 || { echo 'Isolated container mode requires Docker on the remote host.' >&2; exit 127; }; "
+      + "docker inspect -f '{{.State.Running}}' \(name) 2>/dev/null | grep -q true || "
+      + "(docker start \(name) >/dev/null 2>&1 || docker run -d --name \(name) --init alpine:3.20 sleep infinity >/dev/null); "
+      + "docker exec \(name) sh -lc \"$(printf '%s' '\(b64)' | base64 -d)\""
+  }
+
   func exec(
     device: Device,
     command: String,
@@ -227,13 +256,7 @@ final class ShellTransport {
     timeout: TimeInterval = 30
   ) async throws -> ShellExecResult {
     let target = try sshTarget(for: device)
-    let fullCommand: String
-    if let cwd, !cwd.isEmpty {
-      let quotedCwd = "'" + cwd.replacingOccurrences(of: "'", with: "'\\''") + "'"
-      fullCommand = "cd \(quotedCwd) && \(command)"
-    } else {
-      fullCommand = command
-    }
+    let fullCommand = Self.wrappedCommand(for: device, command: command, cwd: cwd)
     guard let remote = SSHInvocation.remote(["sh", "-lc", fullCommand]) else {
       throw SereinError.invalid("Command contains characters unsupported by SSH shell quoting.")
     }

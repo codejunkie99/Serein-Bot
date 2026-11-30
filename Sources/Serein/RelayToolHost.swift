@@ -81,7 +81,27 @@ import SereinCore
     // Runtime capabilities registered in `Library/capabilities/*.json` (`cap:<slug>.<action>`).
     if CapabilitySpec.parseToolName(name) != nil {
       let host = ensureCapabilityHost()
-      return try await host.execute(toolName: name, arguments: a)
+      let turnStanding = standing(present: frame.admission != .unattended)
+      return try await host.execute(
+        toolName: name,
+        arguments: a,
+        standing: turnStanding,
+        confirm: { [relay, frame] title, detail, shown, effect in
+          let human = await relay.confirmAnswer(
+            title,
+            detail,
+            button: "Run",
+            decline: "Don't run",
+            thread: frame.thread,
+            more: shown,
+            moreName: "the action",
+            moreOpen: true,
+            effect: effect
+          )
+          relay.note(title, human == .yes ? .allowed : .declined)
+          return human
+        }
+      )
     }
     switch name {
     case "setup_offer":
@@ -1656,11 +1676,28 @@ import SereinCore
     let spec = try decoder.decode(CapabilitySpec.self, from: specData)
     let probeAction = (a["probe_action"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
     let probeArgs = (a["probe_arguments"] as? [String: Any]) ?? [:]
+    let turnStanding = standing(present: frame.admission != .unattended)
     let (saved, probeOut) = try await capHost.register(
       spec,
       apiKey: nil,
       probeActionName: probeAction?.isEmpty == true ? nil : probeAction,
-      probeArguments: probeArgs
+      probeArguments: probeArgs,
+      standing: turnStanding,
+      confirm: { [relay, frame] title, detail, shown, effect in
+        let human = await relay.confirmAnswer(
+          title,
+          detail,
+          button: "Run",
+          decline: "Don't run",
+          thread: frame.thread,
+          more: shown,
+          moreName: "the action",
+          moreOpen: true,
+          effect: effect
+        )
+        relay.note(title, human == .yes ? .allowed : .declined)
+        return human
+      }
     )
     var response: [String: Any] = [
       "ok": true,

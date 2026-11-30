@@ -95,7 +95,11 @@ import SereinCore
     _ rawSpec: CapabilitySpec,
     apiKey: String? = nil,
     probeActionName: String? = nil,
-    probeArguments: [String: Any] = [:]
+    probeArguments: [String: Any] = [:],
+    standing: ApprovalDoor.Standing,
+    confirm: @escaping @MainActor (
+      _ title: String, _ detail: String, _ shown: String, _ effect: ApprovalGate.Effect
+    ) async -> ApprovalGate.HumanAnswer
   ) async throws -> (spec: CapabilitySpec, probeOutput: [String: Any]?) {
     var spec = rawSpec
     try spec.validate()
@@ -113,7 +117,13 @@ import SereinCore
     if let probeName = probeActionName,
       let action = spec.actions.first(where: { $0.name == probeName })
     {
-      probeResult = try await executeAction(spec: spec, action: action, arguments: probeArguments)
+      probeResult = try await executeAction(
+        spec: spec,
+        action: action,
+        arguments: probeArguments,
+        standing: standing,
+        confirm: confirm
+      )
     }
 
     spec.verifiedAt = Date()
@@ -160,14 +170,27 @@ import SereinCore
     return capability(id: parsed.capabilityID)?.actions.contains(where: { $0.name == parsed.actionName }) == true
   }
 
-  func execute(toolName: String, arguments: [String: Any]) async throws -> [String: Any] {
+  func execute(
+    toolName: String,
+    arguments: [String: Any],
+    standing: ApprovalDoor.Standing,
+    confirm: @escaping @MainActor (
+      _ title: String, _ detail: String, _ shown: String, _ effect: ApprovalGate.Effect
+    ) async -> ApprovalGate.HumanAnswer
+  ) async throws -> [String: Any] {
     guard let parsed = CapabilitySpec.parseToolName(toolName),
       let spec = capability(id: parsed.capabilityID),
       let action = spec.actions.first(where: { $0.name == parsed.actionName })
     else {
       throw SereinError.invalid("Unknown runtime capability tool '\(toolName)'.")
     }
-    return try await executeAction(spec: spec, action: action, arguments: arguments)
+    return try await executeAction(
+      spec: spec,
+      action: action,
+      arguments: arguments,
+      standing: standing,
+      confirm: confirm
+    )
   }
 
   // MARK: - Runners (HTTP + Shell + Browser Fallback)
@@ -175,7 +198,11 @@ import SereinCore
   private func executeAction(
     spec: CapabilitySpec,
     action: CapabilityActionSpec,
-    arguments: [String: Any]
+    arguments: [String: Any],
+    standing: ApprovalDoor.Standing,
+    confirm: @escaping @MainActor (
+      _ title: String, _ detail: String, _ shown: String, _ effect: ApprovalGate.Effect
+    ) async -> ApprovalGate.HumanAnswer
   ) async throws -> [String: Any] {
     var vars: [String: String] = [:]
     for (k, v) in spec.configDefaults {
@@ -193,9 +220,29 @@ import SereinCore
 
     switch action.runner {
     case .http(let http):
-      return try await runHTTP(spec: spec, action: action, http: http, vars: vars)
+      return try await runHTTP(
+        spec: spec,
+        action: action,
+        http: http,
+        vars: vars,
+        standing: standing,
+        confirm: confirm
+      )
     case .shell(let template, let deviceID):
       let rendered = renderPlain(template, vars: vars)
+      let effect: ApprovalGate.Effect = action.effect == .change ? .change : .read
+      let decision = SecretVault.decision(effect, standing)
+      if try decision == .blocked(.pay(ref: "")) || decision.decision() == .ask {
+        let human = await confirm(
+          "Run \(spec.name) (\(action.name))?",
+          ApprovalGate.askLine(effect),
+          rendered,
+          effect
+        )
+        guard human == .yes else {
+          throw SereinError.invalid(human == .no ? ActionAdmission.declined : ActionAdmission.needsPerson)
+        }
+      }
       let targetDevice = deviceID.flatMap { id in DeviceHost.shared.devices.first { $0.id == id } }
       if let device = targetDevice, device.transport == .shell {
         let res = try await DeviceHost.shared.exec(device: device, command: rendered)
@@ -220,11 +267,28 @@ import SereinCore
     }
   }
 
+  /// Combines HTTP method/host/path risk classification with the declared action effect so
+  /// a registered capability pack can never downgrade a write, delete, or payment to `.read`.
+  nonisolated static func effectiveHTTPActionEffect(
+    method: String,
+    host: String,
+    path: String,
+    declared: CapabilityActionSpec.Effect
+  ) -> ApprovalGate.Effect {
+    let requestEffect = ApprovalGate.requestEffect(method: method.uppercased(), host: host, path: path)
+    if requestEffect == .read && declared == .change { return .change }
+    return requestEffect
+  }
+
   private func runHTTP(
     spec: CapabilitySpec,
     action: CapabilityActionSpec,
     http: HTTPActionSpec,
-    vars: [String: String]
+    vars: [String: String],
+    standing: ApprovalDoor.Standing,
+    confirm: @escaping @MainActor (
+      _ title: String, _ detail: String, _ shown: String, _ effect: ApprovalGate.Effect
+    ) async -> ApprovalGate.HumanAnswer
   ) async throws -> [String: Any] {
     var renderedURL = http.urlTemplate
     for (k, v) in vars {
@@ -244,6 +308,30 @@ import SereinCore
       throw SereinError.invalid("Request host is not in \(spec.name)'s allowedHosts.")
     }
 
+    // Apply Serein's approval gate before touching Keychain secrets or sending any request.
+    let effect = Self.effectiveHTTPActionEffect(
+      method: http.method,
+      host: host,
+      path: url.path,
+      declared: action.effect
+    )
+    let answer = SecretVault.decision(effect, standing)
+    if try answer == .blocked(.pay(ref: "")) || answer.decision() == .ask {
+      var previewLines = ["\(http.method.uppercased()) \(renderedURL)"]
+      if let bodyTemplate = http.bodyTemplate, !bodyTemplate.isEmpty {
+        previewLines.append(renderJSON(bodyTemplate, vars: vars))
+      }
+      let human = await confirm(
+        "Send \(spec.name) request to \(host)?",
+        ApprovalGate.askLine(effect),
+        previewLines.joined(separator: "\n\n"),
+        effect
+      )
+      guard human == .yes else {
+        throw SereinError.invalid(human == .no ? ActionAdmission.declined : ActionAdmission.needsPerson)
+      }
+    }
+
     // Resolve Keychain secrets referenced by {{key}} or {{secret:<id>}}, pinning each secret
     // to the actual rendered request host (not merely any host in spec.allowedHosts).
     var secretValues: [String: String] = [:]
@@ -254,7 +342,7 @@ import SereinCore
       secretValues["{{key}}"] = val
     }
     let templates = [http.bodyTemplate ?? ""] + Array(http.headers.values)
-    let vaultIDs = templates.flatMap(SecretVault.placeholderIDs)
+    let vaultIDs = Array(Set(templates.flatMap(SecretVault.placeholderIDs))).sorted()
     if !vaultIDs.isEmpty, let relay = RelayOrchestrator.shared {
       let readSecrets = SecretKeys.read(vaultIDs)
       for id in vaultIDs {

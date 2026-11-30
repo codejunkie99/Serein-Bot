@@ -368,6 +368,41 @@ enum DeviceChecks {
       "DeviceRegistry.migrateFromDiskIfNeeded reads real legacy computers/state.json"
     )
 
+    // 12. PR #23 round-3 regressions: ssh-container isolation wrapper, capability approval effect, secret ID dedup
+    let containerDevice = Device(
+      id: "ssh-prod-box",
+      name: "Prod Box",
+      providerID: "ssh-container",
+      transport: .shell,
+      target: .shell(destination: "ubuntu@10.0.0.5", port: nil, hostAlias: nil),
+      caps: [.shell]
+    )
+    let wrappedContainer = ShellTransport.wrappedCommand(for: containerDevice, command: DeviceProbeResult.command, cwd: "/tmp/app")
+    try check(
+      wrappedContainer.contains("docker exec serein-ssh-prod-box")
+        && wrappedContainer.contains("command -v docker")
+        && !wrappedContainer.contains("\\")
+        && SSHInvocation.remote(["sh", "-lc", wrappedContainer]) != nil,
+      "ShellTransport isolates ssh-container commands inside Docker with zero backslashes"
+    )
+
+    let postEffect = CapabilityHost.effectiveHTTPActionEffect(
+      method: "POST", host: "api.stripe.com", path: "/v1/charges", declared: .read
+    )
+    let everyStepStanding = ApprovalDoor.Standing(
+      level: .everyStep, levelStands: true, present: true
+    )
+    let postDecision = SecretVault.decision(postEffect, everyStepStanding)
+    let requiresApproval = (try? postDecision.decision()) != .auto
+    try check(
+      postEffect != .read && requiresApproval,
+      "CapabilityHost approval gate blocks/asks on writes and payments under Every step"
+    )
+
+    let repeatedTemplates = ["Bearer {{secret:api-tok}}", "{\"token\":\"{{secret:api-tok}}\"}"]
+    let uniqueIDs = Array(Set(repeatedTemplates.flatMap(SecretVault.placeholderIDs))).sorted()
+    try check(uniqueIDs == ["api-tok"], "Duplicate secret placeholders deduplicate cleanly before Keychain read")
+
     return results
   }
 }
