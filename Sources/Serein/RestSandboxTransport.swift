@@ -206,12 +206,14 @@ final class RestSandboxTransport {
     var currentSession: RestSandboxSession? = sandboxID.map {
       RestSandboxSession(providerID: spec.id, sandboxID: $0)
     }
+    var ownedByProbe = false
     var lastError: String = "Probe did not run."
 
     for attempt in 1...totalAttempts {
       do {
         if currentSession == nil {
           currentSession = try await createSandbox(spec: spec, overrideKey: overrideKey)
+          ownedByProbe = true
         }
         guard let active = currentSession else { continue }
         let execResult = try await exec(
@@ -232,10 +234,17 @@ final class RestSandboxTransport {
       } catch {
         lastError = error.localizedDescription
       }
-      // Auto-heal: discard failing sandbox session so the next retry provisions a fresh one.
+      // Preserve caller-supplied existing sandboxes on probe failure; only auto-delete
+      // sandboxes provisioned by this probe attempt before retrying.
       if let failed = currentSession {
+        if !ownedByProbe {
+          throw SereinError.invalid(
+            "\(spec.name) existing sandbox \(failed.sandboxID) failed health probe (preserved without deletion): \(lastError)"
+          )
+        }
         try? await delete(spec: spec, sandboxID: failed.sandboxID, overrideKey: overrideKey)
         currentSession = nil
+        ownedByProbe = false
       }
     }
 

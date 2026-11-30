@@ -226,37 +226,12 @@ import SereinCore
     http: HTTPActionSpec,
     vars: [String: String]
   ) async throws -> [String: Any] {
-    // Resolve Keychain secrets referenced by {{key}} or {{secret:<id>}}.
-    var secretValues: [String: String] = [:]
-    if let kid = spec.keychainID, !kid.isEmpty,
-      let val = KeychainItem(service: RestSandboxTransport.keychainService, account: kid).read(),
-      !val.isEmpty
-    {
-      secretValues["{{key}}"] = val
-    }
-    let templates = [http.urlTemplate, http.bodyTemplate ?? ""] + Array(http.headers.values)
-    let vaultIDs = templates.flatMap(SecretVault.placeholderIDs)
-    if !vaultIDs.isEmpty, let relay = RelayOrchestrator.shared {
-      let readSecrets = SecretKeys.read(vaultIDs)
-      for id in vaultIDs {
-        guard let record = relay.desk.secrets.first(where: { $0.id == id && $0.savedAt != nil && $0.kind == .key }),
-          let value = readSecrets[id]
-        else {
-          throw SereinError.invalid("Missing Keychain secret {{secret:\(id)}} for \(spec.name). Show a UITree secret card to save it.")
-        }
-        guard spec.allowedHosts.contains(where: { SecretVault.allows(record, host: $0) }) else {
-          throw SereinError.invalid("Secret {{secret:\(id)}} is not pinned to \(spec.name)'s allowedHosts.")
-        }
-        secretValues[SecretVault.placeholder(id)] = value
-      }
-    }
-
     var renderedURL = http.urlTemplate
     for (k, v) in vars {
       let encoded = v.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? v
       renderedURL = renderedURL.replacingOccurrences(of: "{{\(k)}}", with: encoded)
     }
-    for (_, secret) in secretValues where renderedURL.contains(secret) {
+    if renderedURL.contains("{{key}}") || !SecretVault.placeholderIDs(renderedURL).isEmpty {
       throw SereinError.invalid("Secrets must never be placed in a request URL.")
     }
     if let refused = ProviderAddress.syntax(renderedURL, place: .cloud) {
@@ -267,6 +242,35 @@ import SereinCore
       spec.allowedHosts.map({ $0.lowercased() }).contains(host)
     else {
       throw SereinError.invalid("Request host is not in \(spec.name)'s allowedHosts.")
+    }
+
+    // Resolve Keychain secrets referenced by {{key}} or {{secret:<id>}}, pinning each secret
+    // to the actual rendered request host (not merely any host in spec.allowedHosts).
+    var secretValues: [String: String] = [:]
+    if let kid = spec.keychainID, !kid.isEmpty,
+      let val = KeychainItem(service: RestSandboxTransport.keychainService, account: kid).read(),
+      !val.isEmpty
+    {
+      secretValues["{{key}}"] = val
+    }
+    let templates = [http.bodyTemplate ?? ""] + Array(http.headers.values)
+    let vaultIDs = templates.flatMap(SecretVault.placeholderIDs)
+    if !vaultIDs.isEmpty, let relay = RelayOrchestrator.shared {
+      let readSecrets = SecretKeys.read(vaultIDs)
+      for id in vaultIDs {
+        guard let record = relay.desk.secrets.first(where: { $0.id == id && $0.savedAt != nil && $0.kind == .key }),
+          let value = readSecrets[id]
+        else {
+          throw SereinError.invalid("Missing Keychain secret {{secret:\(id)}} for \(spec.name). Show a UITree secret card to save it.")
+        }
+        guard SecretVault.allows(record, host: host) else {
+          throw SereinError.invalid("Secret {{secret:\(id)}} is not pinned to request host \(host).")
+        }
+        secretValues[SecretVault.placeholder(id)] = value
+      }
+    }
+    for (_, secret) in secretValues where renderedURL.contains(secret) {
+      throw SereinError.invalid("Secrets must never be placed in a request URL.")
     }
 
     var request = URLRequest(url: url, timeoutInterval: 45)

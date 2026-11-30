@@ -317,6 +317,7 @@ public enum CodexParams {
       config["features.shell_tool"] = true
     }
     if !s.effort.isEmpty { config["model_reasoning_effort"] = s.effort }
+    config["model_reasoning_summary"] = "auto"
     let prefix = "mcp_servers.\(browserServer)."
     config[prefix + "command"] = s.helperPath
     config[prefix + "args"] = s.helperArgs

@@ -109,7 +109,7 @@ struct CodexDriver: Driver {
     let configs =
       [
         "approval_policy=\"on-request\"", "approvals_reviewer=\"user\"", "sandbox_mode=\"read-only\"",
-        "web_search=\"live\"", "notify=[]",
+        "web_search=\"live\"", "model_reasoning_summary=\"auto\"", "notify=[]",
       ] + shellEnvironment(network) + CodexParams.offConfigs()
     return ["app-server", "--listen", "stdio://"] + configs.flatMap { ["-c", $0] }
   }
@@ -125,7 +125,7 @@ struct CodexDriver: Driver {
     var configs = [
       "default_permissions=\"\(Self.profile)\"",
       "permissions.\(Self.profile)=" + AgentFileGuard.toml(profile(plan, folder: folder, request: request, network: network)),
-      "approval_policy=\"never\"", "web_search=\"live\"", "notify=[]", "features.shell_tool=\(plan.shell)",
+      "approval_policy=\"never\"", "web_search=\"live\"", "model_reasoning_summary=\"auto\"", "notify=[]", "features.shell_tool=\(plan.shell)",
       "features.view_image=false", "features.skill_mcp_dependency_install=false",
     ] + shellEnvironment(network)
     if !plan.shell { configs.append("features.unified_exec=false") }

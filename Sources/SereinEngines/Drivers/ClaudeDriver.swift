@@ -181,7 +181,8 @@ private struct ClaudeLaunch {
     let allowed: [String]
     var offered: [String]
     switch access {
-    case .answer, .web: allowed = web
+    case .answer: allowed = []
+    case .web: allowed = web
     case .library: allowed = read + web
     case .ownSetup:
       ownSetup = true
@@ -209,6 +210,7 @@ private struct ClaudeLaunch {
       "--print", "--verbose", "--output-format", "stream-json", "--include-partial-messages",
       "--input-format", "stream-json", "--replay-user-messages",
       "--mcp-config", jsonString(["mcpServers": servers]), "--no-chrome",
+      "--thinking-display", "summarized",
       "--settings", jsonString(["disableAllHooks": true, "showThinkingSummaries": true]), "--disable-slash-commands",
     ]
     args += ownSetup ? ["--setting-sources", "user"] : ["--restricted", "--strict-mcp-config", "--setting-sources", ""]
@@ -334,6 +336,7 @@ private final class ClaudeReader: @unchecked Sendable {
   private var ended = false
   private var streamed = false
   private var streamedThinking = false
+  private var emittedThinkingInTurn = false
   /// A main-agent message with text ended: the next text is a new message (`EngineEvent.newMessage`).
   private var spokeBefore = false
   /// The text of an api-error frame in this turn ("Not logged in · Please run /login").
@@ -377,6 +380,7 @@ private final class ClaudeReader: @unchecked Sendable {
       turn = uuid
       streamed = false
       streamedThinking = false
+      emittedThinkingInTurn = false
       spokeBefore = false
       apiError = nil
       defer { volatile = next }
@@ -462,7 +466,15 @@ private final class ClaudeReader: @unchecked Sendable {
     case "rate_limit_event":
       return (UsageLimit.claudeEvent(frame, now: Date()).map { [.limitReached($0)] } ?? [], false)
     case "stream_event":
-      guard !child, let event = frame["event"] as? [String: Any], event["type"] as? String == "content_block_delta",
+      guard !child, let event = frame["event"] as? [String: Any] else { return ([], false) }
+      if event["type"] as? String == "content_block_start",
+        let block = event["content_block"] as? [String: Any],
+        block["type"] as? String == "thinking",
+        emittedThinkingInTurn
+      {
+        return ([.thinking("\n\n")], false)
+      }
+      guard event["type"] as? String == "content_block_delta",
         let delta = event["delta"] as? [String: Any]
       else { return ([], false) }
       if delta["type"] as? String == "text_delta", let text = delta["text"] as? String, !text.isEmpty {
@@ -471,6 +483,7 @@ private final class ClaudeReader: @unchecked Sendable {
       }
       if delta["type"] as? String == "thinking_delta", let text = delta["thinking"] as? String, !text.isEmpty {
         streamedThinking = true
+        emittedThinkingInTurn = true
         return ([.thinking(text)], false)
       }
       return ([], false)
@@ -485,7 +498,9 @@ private final class ClaudeReader: @unchecked Sendable {
       }
       var out: [WireEvent] = []
       if !thinkingBlocks.isEmpty, !streamedThinking {
+        if emittedThinkingInTurn { out.append(.thinking("\n\n")) }
         out.append(.thinking(thinkingBlocks))
+        emittedThinkingInTurn = true
       }
       streamedThinking = false
       if !text.isEmpty {

@@ -213,7 +213,13 @@ public struct AgentStep: Codable, Equatable, Identifiable {
     case "screenshot": return "Looked at the page"
     case "close_tab", "close": return "Closed a tab"
     case "finish": return "Finished the task"
-    case "mac_script": return "Proposed a Mac script"
+    case "mac_script":
+      if let source = arguments["source"] as? String,
+        let target = Self.scriptTargetApp(source)
+      {
+        return "Ran a script in " + target
+      }
+      return "Ran a Mac script"
     // A Mac app's window: the app and the kind of step, never what was typed. The host names
     // the control once the step ran (`RelayToolHost.describe`).
     case "mac_observe":
@@ -388,6 +394,23 @@ public struct AgentStep: Codable, Equatable, Identifiable {
     // A tool this table does not know yet: never its raw name.
     default: return "Used a tool"
     }
+  }
+
+  /// Extracts the primary Mac app name from an AppleScript / JXA snippet (e.g. `tell application "Notes"`).
+  public static func scriptTargetApp(_ source: String) -> String? {
+    let patterns = [
+      #"tell\s+application\s+"([^"]{1,40})""#,
+      #"Application\(\s*["']([^"']{1,40})["']\s*\)"#,
+    ]
+    for pattern in patterns {
+      guard let regex = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+        let match = regex.firstMatch(in: source, range: NSRange(source.startIndex..., in: source)),
+        let range = Range(match.range(at: 1), in: source)
+      else { continue }
+      let name = source[range].trimmingCharacters(in: .whitespacesAndNewlines)
+      if !name.isEmpty { return name }
+    }
+    return nil
   }
 }
 

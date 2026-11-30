@@ -300,6 +300,57 @@ enum DeviceChecks {
       try check(false, "UITree secret block parses with valid HTTPS host")
     }
 
+    // 10. PR #23 Codex review regressions: SSH probe quoting, existing sandbox preservation, per-host secret pinning, mac_script labels
+    try check(
+      !DeviceProbeResult.command.contains("\\") && SSHInvocation.remote(["sh", "-lc", DeviceProbeResult.command]) != nil,
+      "DeviceProbeResult.command passes SSHInvocation.remote quoting with no backslashes"
+    )
+
+    final class PreserveCounter: @unchecked Sendable {
+      var sawDelete = false
+    }
+    let preserveCounter = PreserveCounter()
+    let preserveTransport = RestSandboxTransport(executor: { req in
+      if req.httpMethod?.uppercased() == "DELETE" {
+        preserveCounter.sawDelete = true
+        return (Data("{}".utf8), 204)
+      }
+      return (Data("{\"stdout\":\"\",\"exit_code\":1}".utf8), 500)
+    })
+    var existingProbeThrew = false
+    do {
+      _ = try await preserveTransport.probeWithAutoHeal(
+        spec: validSpec,
+        sandboxID: "user-existing-sbx",
+        maxAutoHealRetries: 2,
+        overrideKey: "test-secret-xyz"
+      )
+    } catch {
+      existingProbeThrew = true
+    }
+    try check(
+      existingProbeThrew && !preserveCounter.sawDelete,
+      "RestSandboxTransport preserves caller-supplied existing sandbox when health probe fails"
+    )
+
+    let stripeRecord = SecretRecord(
+      id: "sec-stripe",
+      name: "Stripe Key",
+      hosts: ["api.stripe.com"],
+      kind: .key,
+      savedAt: Date()
+    )
+    try check(
+      SecretVault.allows(stripeRecord, host: "api.stripe.com") && !SecretVault.allows(stripeRecord, host: "evil.example.com"),
+      "SecretVault per-request host pinning rejects cross-host exfiltration"
+    )
+
+    try check(
+      AgentStep.label(tool: "mac_script", arguments: ["source": "tell application \"Notes\" to count notes"]) == "Ran a script in Notes"
+        && AgentStep.label(tool: "mac_script", arguments: ["source": "return 1"]) == "Ran a Mac script",
+      "AgentStep mac_script labels name the target app without 'Proposed'"
+    )
+
     return results
   }
 }

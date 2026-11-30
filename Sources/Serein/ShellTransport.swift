@@ -139,8 +139,9 @@ public struct DeviceProbeResult: Codable, Equatable, Sendable {
   }
 
   /// Standard probe shell command executed on every new or reconnected device.
+  /// Contains no backslashes so it passes `SSHInvocation.remote` quoting rules cleanly.
   public static let command =
-    "echo serein_ok && uname -sm && _t=$(mktemp) && printf 'serein_probe_ok' > \"$_t\" && cat \"$_t\" && printf '\\n' && rm -f \"$_t\""
+    "echo serein_ok && uname -sm && _t=$(mktemp) && echo serein_probe_ok > \"$_t\" && cat \"$_t\" && rm -f \"$_t\""
 
   /// Parses stdout from `DeviceProbeResult.command`.
   public static func evaluate(stdout: String, exitCode: Int, attempts: Int) -> DeviceProbeResult {
@@ -271,12 +272,19 @@ final class ShellTransport {
         )
         Task {
           let code = await withTaskGroup(of: Int?.self) { group in
-            group.addTask { await stream.finished() }
+            group.addTask {
+              await withTaskCancellationHandler {
+                await stream.finished()
+              } onCancel: {
+                stream.close()
+              }
+            }
             group.addTask {
               try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
               return nil
             }
             let first = await group.next() ?? nil
+            if first == nil { stream.close() }
             group.cancelAll()
             return first
           }
@@ -289,7 +297,6 @@ final class ShellTransport {
           if let code {
             continuation.resume(returning: ShellExecResult(exitCode: code, stdout: out, stderr: err))
           } else {
-            stream.close()
             continuation.resume(throwing: SereinError.invalid("SSH command timed out after \(Int(timeout))s."))
           }
         }

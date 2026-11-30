@@ -507,6 +507,7 @@ extension TaskMode {
   /// Reasoning is bounded like the transcript: once full, the oldest part gives way.
   func think(_ text: String) {
     guard !text.isEmpty else { return }
+    if text == "\n\n", thinking.isEmpty || thinking.hasSuffix("\n\n") { return }
     thinking += text
     if thinking.utf8.count > 100_000 && thinking.count > 100_000 {
       thinking = String(thinking.suffix(80_000))
