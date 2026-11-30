@@ -28,6 +28,15 @@ public struct SSHTarget: Codable, Hashable, Sendable {
     self.port = port
   }
 
+  /// Returns a validated copy of this target with an explicit port override (1...65535),
+  /// preserving explicit `-p` flags even when `destination` is an SSH config alias.
+  public func withPort(_ overridePort: Int?) -> SSHTarget? {
+    guard let overridePort else { return self }
+    guard (1...65_535).contains(overridePort) else { return nil }
+    let label = text.contains(":") ? text : "\(destination):\(overridePort)"
+    return SSHTarget(text: label, destination: destination, port: overridePort)
+  }
+
   /// An alias or user@host[:port], or nil. Nothing that could reach ssh as an option (a leading
   /// dash) or the shell (spaces, quotes) passes.
   public static func parse(_ raw: String) -> SSHTarget? {

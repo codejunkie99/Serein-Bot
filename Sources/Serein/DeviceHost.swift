@@ -79,14 +79,22 @@ final class DeviceHost: ObservableObject {
     return devices.first
   }
 
-  /// Returns an explicitly selected remote (`.restSpec` or `.shell`) device for `threadID`, or nil
-  /// when the thread uses the assistant's default local `ComputerHost` backend.
-  func selectedRemoteDevice(for threadID: String) -> Device? {
-    guard let id = activeDeviceByThread[threadID],
+  /// Returns an explicitly selected remote (`.restSpec` or `.shell`) device for `threadID` (or
+  /// persisted for `assistantID` via `assistant_op set_device`), or nil when the thread uses
+  /// the assistant's default local `ComputerHost` backend.
+  func selectedRemoteDevice(for threadID: String, assistantID: String? = nil) -> Device? {
+    let explicitID = activeDeviceByThread[threadID]
+      ?? assistantID.flatMap { GateSettings.shared.string(forKey: RelayOrchestrator.assistantDevicePrefix + $0) }
+        .flatMap { $0.isEmpty ? nil : $0 }
+    guard let id = explicitID,
       let found = devices.first(where: { $0.id == id }),
       found.transport == .restSpec || found.transport == .shell
     else { return nil }
     return found
+  }
+
+  func clearActiveDevice(for threadID: String) {
+    activeDeviceByThread.removeValue(forKey: threadID)
   }
 
   func status(for deviceID: String) -> DeviceRuntimeState {
@@ -293,11 +301,20 @@ final class DeviceHost: ObservableObject {
         throw SereinError.invalid("Missing SandboxSpec for '\(device.providerID)'.")
       }
       let sandboxID: String
-      if case .restSpec(_, let id, _) = device.target, let id {
+      if case .restSpec(_, let id, _) = device.target, let id, !id.isEmpty {
         sandboxID = id
       } else {
         let session = try await RestSandboxTransport.shared.createSandbox(spec: spec)
         sandboxID = session.sandboxID
+        // Persist newly created sandbox ID so subsequent commands reuse the same session.
+        var updated = device
+        let existingSSH: String?
+        if case .restSpec(_, _, let host) = device.target { existingSSH = host } else { existingSSH = nil }
+        updated.target = .restSpec(providerID: spec.id, sandboxID: sandboxID, sshHost: session.sshHost ?? existingSSH)
+        updated.lastUsedAt = Date()
+        registry.upsert(updated)
+        devices = registry.devices
+        try? registry.save(to: root)
       }
       return try await RestSandboxTransport.shared.exec(spec: spec, sandboxID: sandboxID, command: command, cwd: cwd)
     case .sandboxedAdapter:

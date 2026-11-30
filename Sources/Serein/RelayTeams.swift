@@ -56,7 +56,7 @@ extension RelayOrchestrator {
       else { return nil }
       target = profile
     }
-    if let remote = DeviceHost.shared.selectedRemoteDevice(for: thread) {
+    if let remote = DeviceHost.shared.selectedRemoteDevice(for: thread, assistantID: target.id) {
       if personal { return nil }
       return remote.transport == .shell ? .ownMachine : .e2b
     }

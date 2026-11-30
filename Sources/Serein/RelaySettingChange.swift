@@ -126,6 +126,14 @@ extension RelayOrchestrator {
       let key = Self.assistantDevicePrefix + assistantID
       let before = chatSetting(key) ?? ""
       let next = (deviceID ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      if !next.isEmpty {
+        guard DeviceHost.shared.devices.contains(where: { $0.id == next }) else {
+          throw SereinError.invalid("No connected device is called \(String(next.prefix(60))).")
+        }
+        DeviceHost.shared.setActiveDevice(next, for: thread)
+      } else {
+        DeviceHost.shared.clearActiveDevice(for: thread)
+      }
       try writeChatSetting(key, next)
       let after = chatSetting(key) ?? next
       return settingChanged(

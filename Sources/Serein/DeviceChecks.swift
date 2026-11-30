@@ -415,6 +415,21 @@ enum DeviceChecks {
     }
     try check(cleanOK, "RelayOrchestrator.cleanTools keeps config tools clean and external readers fenced")
 
+    // 14. PR #23 round-5 regression: explicit SSH port preserved alongside alias
+    let aliasWithPortDevice = Device(
+      id: "ssh-alias-port",
+      name: "Prod Alias",
+      providerID: "ssh-direct",
+      transport: .shell,
+      target: .shell(destination: "production", port: 2222, hostAlias: "production"),
+      caps: [.shell]
+    )
+    let parsedAliasTarget = try ShellTransport.shared.sshTarget(for: aliasWithPortDevice)
+    try check(
+      parsedAliasTarget.destination == "production" && parsedAliasTarget.port == 2222,
+      "ShellTransport preserves explicit port when connecting through an SSH alias"
+    )
+
     return results
   }
 }

@@ -591,7 +591,14 @@ struct DeviceConnectCard: View {
     do {
       try registry.save(to: library.root)
       deviceHost.attach(library: library, computerHost: ComputerHost.shared)
-      _ = try await deviceHost.probeDevice(device.id)
+      let probe = try await deviceHost.probeDevice(device.id)
+      guard probe.ok else {
+        let rollback = DeviceRegistry.load(from: library.root)
+        rollback.remove(id: device.id)
+        try? rollback.save(to: library.root)
+        deviceHost.attach(library: library, computerHost: ComputerHost.shared)
+        throw SereinError.invalid(probe.detail)
+      }
       let capsule = deviceHost.setActiveDevice(device.id, for: threadID)
       if let capsule {
         try? await deviceHost.applyContextCapsule(capsule)

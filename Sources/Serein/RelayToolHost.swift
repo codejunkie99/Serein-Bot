@@ -86,6 +86,7 @@ import SereinCore
         toolName: name,
         arguments: a,
         standing: turnStanding,
+        allowShell: { [self] in try requireShellCapabilityAccess() },
         confirm: { [relay, frame] title, detail, shown, effect in
           let human = await relay.confirmAnswer(
             title,
@@ -1640,6 +1641,20 @@ import SereinCore
     ]
   }
 
+  /// Enforces the exact computer-enabled, assistant computer scope, and personal-read boundaries
+  /// enforced by `ComputerHost.call` before dispatching any `.shell` capability runner.
+  private func requireShellCapabilityAccess() throws {
+    guard ComputerPolicy.isEnabled() else {
+      throw SereinError.invalid(ComputerPolicy.offMessage)
+    }
+    if let refusal = placeRefusal(.computer) {
+      throw SereinError.invalid(refusal)
+    }
+    if relay.agent.readsPersonal(thread: frame.thread) || relay.parentChatMarked(frame.thread) {
+      throw SereinError.invalid(Connections.personalReadComputerRefusal)
+    }
+  }
+
   private func detectCapability(_ a: [String: Any]) -> [String: Any] {
     let capHost = ensureCapabilityHost()
     let provider = ((a["provider"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1683,6 +1698,7 @@ import SereinCore
       probeActionName: probeAction?.isEmpty == true ? nil : probeAction,
       probeArguments: probeArgs,
       standing: turnStanding,
+      allowShell: { [self] in try requireShellCapabilityAccess() },
       confirm: { [relay, frame] title, detail, shown, effect in
         let human = await relay.confirmAnswer(
           title,

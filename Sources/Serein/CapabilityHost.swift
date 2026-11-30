@@ -97,6 +97,7 @@ import SereinCore
     probeActionName: String? = nil,
     probeArguments: [String: Any] = [:],
     standing: ApprovalDoor.Standing,
+    allowShell: @escaping @MainActor () throws -> Void,
     confirm: @escaping @MainActor (
       _ title: String, _ detail: String, _ shown: String, _ effect: ApprovalGate.Effect
     ) async -> ApprovalGate.HumanAnswer
@@ -122,6 +123,7 @@ import SereinCore
         action: action,
         arguments: probeArguments,
         standing: standing,
+        allowShell: allowShell,
         confirm: confirm
       )
     }
@@ -174,6 +176,7 @@ import SereinCore
     toolName: String,
     arguments: [String: Any],
     standing: ApprovalDoor.Standing,
+    allowShell: @escaping @MainActor () throws -> Void,
     confirm: @escaping @MainActor (
       _ title: String, _ detail: String, _ shown: String, _ effect: ApprovalGate.Effect
     ) async -> ApprovalGate.HumanAnswer
@@ -189,6 +192,7 @@ import SereinCore
       action: action,
       arguments: arguments,
       standing: standing,
+      allowShell: allowShell,
       confirm: confirm
     )
   }
@@ -200,6 +204,7 @@ import SereinCore
     action: CapabilityActionSpec,
     arguments: [String: Any],
     standing: ApprovalDoor.Standing,
+    allowShell: @escaping @MainActor () throws -> Void,
     confirm: @escaping @MainActor (
       _ title: String, _ detail: String, _ shown: String, _ effect: ApprovalGate.Effect
     ) async -> ApprovalGate.HumanAnswer
@@ -229,6 +234,9 @@ import SereinCore
         confirm: confirm
       )
     case .shell(let template, let deviceID):
+      // Enforce the calling turn's computer-enabled switch, scope, and personal-read guard
+      // before dispatching any remote shell command.
+      try allowShell()
       let rendered = renderPlain(template, vars: vars)
       let effect: ApprovalGate.Effect = action.effect == .change ? .change : .read
       let decision = SecretVault.decision(effect, standing)

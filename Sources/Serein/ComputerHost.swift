@@ -1549,7 +1549,7 @@ import SereinCore
     let profile = found.profile
     let threadID = browser.threadID(forTask: id) ?? hub?.runs.last(where: { $0.taskID == id })?.spec.threadID
     let readPersonal = browser.readPersonal(task: id)
-    if let threadID, let selected = DeviceHost.shared.selectedRemoteDevice(for: threadID) {
+    if let threadID, let selected = DeviceHost.shared.selectedRemoteDevice(for: threadID, assistantID: profile.id) {
       guard !readPersonal else { throw SereinError.invalid(Connections.personalReadComputerRefusal) }
       if let refusal = browser.assistantRefusal(.computer, taskID: id) { throw SereinError.invalid(refusal) }
       if name == "computer_run" {

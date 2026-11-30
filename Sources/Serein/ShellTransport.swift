@@ -196,16 +196,11 @@ final class ShellTransport {
   func sshTarget(for device: Device) throws -> SSHTarget {
     switch device.target {
     case .shell(let destination, let port, let hostAlias):
-      let raw: String
-      if let hostAlias, !hostAlias.isEmpty {
-        raw = hostAlias
-      } else if let port, !destination.contains(":") {
-        raw = "\(destination):\(port)"
-      } else {
-        raw = destination
-      }
-      guard let parsed = SSHTarget.parse(raw) else {
-        throw SereinError.invalid("Invalid SSH target '\(raw)' for device '\(device.name)'.")
+      let base = (hostAlias?.isEmpty == false) ? hostAlias! : destination
+      guard let baseTarget = SSHTarget.parse(base),
+        let parsed = baseTarget.withPort(port)
+      else {
+        throw SereinError.invalid("Invalid SSH target '\(base)' for device '\(device.name)'.")
       }
       return parsed
     case .restSpec(_, _, let sshHost):
