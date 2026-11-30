@@ -135,7 +135,7 @@ private struct RelayAssistantsPage: View {
       SettingsGlyphTile(systemName: "sunrise")
     }
     SettingsSwitchRow(
-      title: "Tell me when tasks finish", answer: "A sentence or two when a task Serein started ends",
+      title: "Tell me when tasks finish", answer: "",
       isOn: Binding(get: { relay.reportsFinishedWork }, set: { relay.reportsFinishedWork = $0 }),
       info: "Serein checks each task it started when it finishes and tells you the result in a sentence or two. Each report is one short reply from your AI app."
     ) {
@@ -146,21 +146,21 @@ private struct RelayAssistantsPage: View {
   /// Under Advanced: what Serein reads of your other AI apps, and its routine suggestions.
   @ViewBuilder private var everyAssistantMore: some View {
     SettingsSwitchRow(
-      title: "Updates from your AI apps", answer: "When a chat finishes or needs you",
+      title: "Updates from your AI apps", answer: "",
       isOn: $sessionUpdates, label: "Text me when a chat in another AI app finishes or needs me",
       info: "When AI-chat reading is on, your selected AI helper explains the request, final report and recorded actions. This uses provider usage. It keeps limitations visible; interpreting a report is not independent verification. Pending updates survive a restart."
     ) {
       SettingsGlyphTile(systemName: "bubble.left.and.text.bubble.right")
     }
     SettingsSwitchRow(
-      title: "Read your AI chats", answer: "To learn about you and catch you up",
+      title: "Read your AI chats", answer: "",
       isOn: $readsChats, label: "Let Serein read your chats with your AI apps on this Mac",
       info: "Serein's assistant can read your chats with Claude Code, Codex and your other AI apps on this Mac, through your AI app, which uses some of its usage. It keeps what matters as notes you can change in Library. Turn this off and it stops reading them."
     ) {
       SettingsGlyphTile(systemName: "text.bubble")
     }
     SettingsSwitchRow(
-      title: "Suggest routines", answer: "Offers a routine for what you ask for often",
+      title: "Suggest routines", answer: "",
       isOn: Binding(get: { relay.suggestsRoutines }, set: { relay.suggestsRoutines = $0 }), info: RelayAssistantsPage.suggestNote
     ) {
       SettingsGlyphTile(systemName: "sparkles")
@@ -226,21 +226,21 @@ struct RelayAnyAppSettings: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
       if part != .advanced {
-      SettingsPageHeader("Ask from any app", sentence: "Reach Serein from every app, and keep it in the menu bar.")
+      SettingsPageHeader("Ask from any app")
       // The two opt-ins: ⌥Space in every app, and (without it) staying in the menu bar.
       SettingsBlock("From any app", info: enabled ? callInfo : nil) {
         Toggle("Ask Serein from any app with \(RelayHotKey.symbols(summon))", isOn: Binding(get: { enabled }, set: { on in
           enabled = on
           RelayController.shared?.install()
         }))
-        SettingsNote("Serein stays in the menu bar, so \(RelayHotKey.symbols(summon)) works with this window closed.")
+        SettingsNote("Menu bar stays active.")
         if enabled { fnRow }
         if enabled {
           Toggle("Show the talk pill above the Dock", isOn: Binding(get: { pill }, set: { on in
             pill = on
             RelayController.shared?.install()
           }))
-          SettingsNote("Click it to talk, or hold \(RelayHotKey.symbols(summon)).")
+          SettingsNote("Click to talk, or hold \(RelayHotKey.symbols(summon)).")
         }
         if enabled { voiceRow }
         if !enabled {
@@ -248,7 +248,6 @@ struct RelayAnyAppSettings: View {
             menuBar = on
             RelayController.shared?.install()
           }))
-          SettingsNote("Serein keeps running, so requests and alerts still happen.")
         }
       }
       }
@@ -259,7 +258,6 @@ struct RelayAnyAppSettings: View {
           dock = on
           RelayController.shared?.install()
         }))
-        SettingsNote("Each face shows when an assistant is working or needs you. Click one to chat, or drop a file on its chat.")
       }
       SettingsBlock("Shortcuts") { shortcuts }
       }
@@ -277,7 +275,7 @@ struct RelayAnyAppSettings: View {
       RelayController.shared?.install()
       globeUsage = GlobeConflict.current()
     }))
-    SettingsNote("Tap Fn to write. Hold it to talk and let go to send. Serein turns off macOS's own Globe action meanwhile, and sees only that Fn is down, never what you type.")
+    SettingsNote("Tap to write; hold to talk.")
     if fnCall, let warning = GlobeConflict.warning(for: .fn, usage: globeUsage) {
       HStack(alignment: .firstTextBaseline, spacing: 8) {
         InterfaceIcon(systemName: "exclamationmark.triangle", size: 13).foregroundStyle(p.warning)
@@ -290,7 +288,6 @@ struct RelayAnyAppSettings: View {
 
   @ViewBuilder private var voiceRow: some View {
     Toggle("Send what you say to the assistant it fits", isOn: $voiceRouting)
-    SettingsNote("Hold \(RelayHotKey.symbols(summon))\(fnCall ? " or Fn" : "") and say the task. It goes to the assistant it fits or the one you name, or else to Serein.")
   }
 
   private var callInfo: String {
@@ -307,7 +304,7 @@ struct RelayAnyAppSettings: View {
       screenContext = on
       if on { accessibilityOn = MacControl.accessibilityGranted(prompt: true) } else { screenPicture = false }
     }))
-    SettingsNote("Serein reads them only while you hold the key and sends them to your AI app with your words. Never a password field or a password manager.")
+    SettingsNote("Reads selection only while key held.")
     if screenContext, !accessibilityOn {
       permissionLine(
         "macOS has not let Serein read other apps yet. Drag Serein into Accessibility.", grant: .accessibility
@@ -318,7 +315,7 @@ struct RelayAnyAppSettings: View {
         screenPicture = on
         if on { screenRecordingOn = CGPreflightScreenCaptureAccess() || CGRequestScreenCaptureAccess() }
       }))
-      SettingsNote("For charts, pictures and anything that is not text. Only that window, never the whole screen.")
+      SettingsNote("Window only; never full screen.")
       if screenPicture, !screenRecordingOn {
         permissionLine(
           "macOS has not let Serein take pictures of windows yet. Drag Serein into Screen & System Audio Recording.",
@@ -332,7 +329,7 @@ struct RelayAnyAppSettings: View {
         accessibilityOn = MacControl.accessibilityGranted(prompt: false)
       } else { ScreenTrailWatch.turnOff() }
     }))
-    SettingsNote("Only their names, from the last ten minutes, go to your AI app with a message from the bar. Never a browser's page or a password manager, and Serein saves none of it.")
+    SettingsNote("Window names only; never saved.")
     if screenTrail, !screenContext, !accessibilityOn {
       permissionLine(
         "macOS has not let Serein read window names yet. Drag Serein into Accessibility.", grant: .accessibility
@@ -358,16 +355,18 @@ struct RelayAnyAppSettings: View {
     HStack {
       Text("Pick a key")
       Spacer()
-      Menu(Self.summonChoices.first { $0.value == summon }?.title ?? "Your own") {
-        ForEach(Self.summonChoices.indices, id: \.self) { index in
-          Button(Self.summonChoices[index].title) {
-            summon = Self.summonChoices[index].value
+      SereinMenuButton("Pick a key for Ask Serein") {
+        Self.summonChoices.map { choice in
+          SereinMenuItem.action(choice.title, checked: summon == choice.value) {
+            summon = choice.value
             summonDraft = summon
             shortcutError = nil
             RelayController.shared?.install()
           }
         }
-      }.fixedSize().accessibilityLabel("Pick a key for Ask Serein")
+      } label: {
+        Text(Self.summonChoices.first { $0.value == summon }?.title ?? "Your own")
+      }
     }
   }
 
@@ -390,9 +389,8 @@ struct RelayAnyAppSettings: View {
     if let shortcutError { Text(shortcutError).role(.meta).foregroundStyle(p.danger) }
     if !enabled {
       // Without ⌥Space the global keys are not registered; say where each one still works.
-      SettingsNote("These work once “Ask Serein from any app” is on. Stop everything is also in the File menu.")
+      SettingsNote("Requires “Ask from any app”.")
     }
-    SettingsNote("Or write your own, such as opt+space or ctrl+shift+k. A function key such as f5 works alone; on a Mac laptop, turn on standard function keys in System Settings › Keyboard.")
   }
 
   private func shortcutRow(_ title: String, draft: Binding<String>, value: Binding<String>) -> some View {
@@ -451,10 +449,10 @@ struct RelayDownloadsSettings: View {
     "The first file from each site asks you, in every task. Files wait unopened on the task until you keep them, which moves them to Downloads; the rest are deleted with the task. Apps, disk images, installers, scripts and archives are always refused, and scheduled requests never download."
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
-      SettingsPageHeader("Task downloads", sentence: "Choose whether tasks may download files.")
+      SettingsPageHeader("Task downloads")
       SettingsBlock("Downloads", info: Self.info) {
         Toggle("Let tasks download files", isOn: $taskDownloads)
-        SettingsNote("The first file from each site asks you. Files wait unopened until you keep them. Apps, disk images, installers, scripts and archives are always refused, and scheduled requests never download.")
+        SettingsNote("First file asks; executables always blocked.")
       }
     }
   }
@@ -470,10 +468,7 @@ struct RelayAsksSettings: View {
   @Environment(\.palette) var p
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
-      SettingsPageHeader(
-        "Asks first",
-        sentence: shared ? "The same for every assistant. A change here changes it for all of them."
-          : "Choose what every assistant asks you about before it acts.")
+      SettingsPageHeader("Asks first")
       SettingsBlock("Serein asks before") {
         AskBeforeControl(relay: relay, controller: controller)
         // The footnote holds for both choices, so a hairline sets it apart from the last note.
@@ -505,7 +500,7 @@ struct RelayDefaultAppSettings: View {
   private func providerRow(_ provider: Provider) -> some View {
     let chosen: Bool = relay.provider == provider
     return Button { relay.provider = provider } label: {
-      SettingsListRow(name: provider.name, status: chosen ? "Used now" : "Not used", expandable: false) {
+      SettingsListRow(name: provider.name, status: chosen ? "Active" : "", expandable: false) {
         SettingsLogoTile(provider: provider)
       } trailing: {
         InterfaceIcon(systemName: "checkmark", size: 13).foregroundStyle(p.ink).opacity(chosen ? 1 : 0)
@@ -532,13 +527,13 @@ private struct RelayTeamsSettings: View {
   @State private var removingTeam: AssistantGroup?
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
-      SettingsPageHeader("Teams", sentence: "Assistants hand work only to others in a team they share.")
+      SettingsPageHeader("Teams")
       SettingsRowList("Your teams") {
         if relay.team.teams.isEmpty {
-          SettingsEmptyRow(glyph: "person.3", text: "No teams yet. Ask Serein to “make a team that …”, or make one here.")
+          SettingsEmptyRow(glyph: "person.3", text: "No teams yet.")
         }
         ForEach(relay.team.teams) { group in teamRow(group) }
-        SettingsSummaryRow(title: "New team…", answer: "Pick a starter, or make your own", hint: "Opens the new team sheet", open: {
+        SettingsSummaryRow(title: "New team…", answer: "", hint: "Opens the new team sheet", open: {
           TeamSheets.shared.present(.newTeam(.home))
         }) {
           SettingsGlyphTile(systemName: "plus")
@@ -547,17 +542,15 @@ private struct RelayTeamsSettings: View {
       if !relay.teamJournal.isEmpty { recentChanges }
     }
     // Delete asks once and says what is kept.
-    .confirmationDialog(
+    .sereinConfirm(
       "Delete the team \(removingTeam?.name ?? "")?",
       isPresented: Binding(get: { removingTeam != nil }, set: { if !$0 { removingTeam = nil } }),
-      titleVisibility: .visible
+      message: "Its assistants stay, with their chats and notes.",
+      confirmTitle: "Delete Team",
+      destructive: true
     ) {
-      Button("Delete Team", role: .destructive) {
-        if let group = removingTeam { relay.removeGroup(group.id) }
-        removingTeam = nil
-      }
-    } message: {
-      Text("Its assistants stay, with their chats and notes.")
+      if let group = removingTeam { relay.removeGroup(group.id) }
+      removingTeam = nil
     }
   }
   private func teamRow(_ group: AssistantGroup) -> some View {
@@ -607,7 +600,7 @@ private struct RelayRemindersSettings: View {
   var body: some View {
     let all: [RelayReminder] = relay.reminders + UIPreview.affectSchedules
     VStack(alignment: .leading, spacing: 24) {
-      SettingsPageHeader("Your reminders", sentence: "What runs for you on its own, and belongs to no assistant.")
+      SettingsPageHeader("Your reminders")
       if all.contains(where: { !TodoBoard.isReminder($0.id) }) {
         TimelineView(.periodic(from: .now, by: 60)) { context in
           ScheduleDayLine(marks: ScheduleDay.marks(all, now: context.date), now: context.date,
@@ -638,7 +631,7 @@ private struct RelayLinksSettings: View {
   @State private var hookFailed = false
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
-      SettingsPageHeader("Links from other apps", sentence: "Let other apps on this Mac start Serein with a private address.")
+      SettingsPageHeader("Links from other apps")
       SettingsBlock("Webhooks", info: "Reaching the receiver from outside this Mac needs a tunnel you set up. Links an assistant owns are on that assistant's page.") { webhooks }
     }
   }
@@ -646,8 +639,7 @@ private struct RelayLinksSettings: View {
     Toggle("Accept webhooks on this Mac", isOn: Binding(
       get: { RelayHookServer.enabled },
       set: { RelayHookServer.enabled = $0; relay.runHookServer() }))
-    SettingsNote(
-      "Anything on this Mac can wake Serein with a POST to http://127.0.0.1:\(RelayHook.port)\(RelayHook.path)/<secret>. It listens on this Mac only.")
+    SettingsNote("Localhost only: http://127.0.0.1:\(RelayHook.port)\(RelayHook.path)/<secret>")
     if RelayHookServer.enabled {
       if relay.hookRegistry.isEmpty {
         Text("No hooks yet.").role(.meta)
@@ -665,7 +657,7 @@ private struct RelayLinksSettings: View {
         }
       }
       HStack {
-        TextField("Name (e.g. deploy-done)", text: $newHookName).controlSize(.small)
+        TextField("Name (e.g. deploy-done)", text: $newHookName).textFieldStyle(.serein).controlSize(.small)
         Button("Add hook") {
           let name = newHookName.trimmingCharacters(in: .whitespaces)
           guard !name.isEmpty else { return }
@@ -678,8 +670,7 @@ private struct RelayLinksSettings: View {
         SettingsNote("Serein couldn’t make a secure secret, so no hook was added. Try again.")
       }
       if let secret = newHookSecret {
-        SettingsNote(
-          "Copy the secret now — Serein keeps only its fingerprint and cannot show it again:\n\(secret)")
+        SettingsNote("Copy secret now (shown once):\n\(secret)")
       }
     }
   }
@@ -690,7 +681,7 @@ private struct RelayRecipesSettings: View {
   @ObservedObject var relay: RelayOrchestrator
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
-      SettingsPageHeader("Recipes and shortcuts", sentence: "What you taught Serein once, and words you use often.")
+      SettingsPageHeader("Recipes and shortcuts")
       RecipeSettings(relay: relay)
       ShortcutSettings()
     }
@@ -713,7 +704,6 @@ struct RoutineSettings: View {
     VStack(alignment: .leading, spacing: 24) {
       goals
       SettingsBlock("Reminders and scheduled requests", info: "Scheduled requests run on this Mac while it is awake and Serein is open, in its window or the menu bar. Closing the lid puts the Mac to sleep: a run it missed waits in Serein's chat with Run now and Skip. Settings › General can open Serein when you log in.") {
-        SettingsNote("Scheduled requests run while this Mac is awake and Serein is open. A run it missed waits in Serein's chat with Run now and Skip.")
         let plain: [RelayReminder] = mine.filter { $0.goal == nil }
         if plain.isEmpty {
           let empty: String = owner == nil ? "Nothing scheduled. Ask Serein to remind you." : "Nothing scheduled. Ask \(name) in its chat to set one up."
@@ -766,7 +756,6 @@ struct RoutineSettings: View {
           .accessibilityLabel("Add a goal")
         Spacer()
       }
-      SettingsNote("Serein checks each goal on its schedule and tells you only what is new. Checks only read; any other step asks you.")
     }
   }
   /// The recent changes to this owner's schedules: the owner of the item before the change, or of
@@ -1227,12 +1216,7 @@ private struct ReminderEditor: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      PageHeader(
-        heading,
-        subtitle: creating
-          ? "Serein checks it on its own and tells you only what is new. Checks read; any other step asks you."
-          : "Saved changes apply at once. Undo them in Recent changes to schedules."
-      ) { EmptyView() }
+      PageHeader(heading) { EmptyView() }
       TextField(isGoal ? "What Serein looks for, and where" : reminder.action ? "What Serein does" : "Reminder", text: $text, axis: .vertical)
         .textFieldStyle(.serein).lineLimit(2...5)
         .accessibilityLabel(isGoal ? "The goal" : reminder.action ? "What Serein does" : "Reminder text")
@@ -1257,7 +1241,7 @@ private struct ReminderEditor: View {
       case .custom:
         TextField("17 9 * * 1-5", text: $cron).textFieldStyle(.serein).font(UIStyle.monoMeta)
           .accessibilityLabel("Custom schedule, as a cron")
-        SettingsNote("Minute, hour, day of month, month and day of week, in your time zone: 17 9 * * 1-5 is 9:17 every weekday.")
+        SettingsNote("Cron format (e.g. 17 9 * * 1-5)")
       }
       if reminder.action, when != .once {
         Toggle("Stop after a number of runs", isOn: $limited)
@@ -1265,7 +1249,6 @@ private struct ReminderEditor: View {
           Stepper("Stop after \(limit) run\(limit == 1 ? "" : "s")", value: $limit, in: 1...1000)
             .accessibilityLabel("Number of runs before it stops")
             .accessibilityValue("\(limit)")
-          SettingsNote("Counts from when you save. Serein pauses it after the last run and says so here.")
         }
         Toggle("Skip a run if the last one is still going", isOn: $skip)
       }
@@ -1284,7 +1267,6 @@ private struct ReminderEditor: View {
       }
       if reminder.action {
         Toggle("Run late if the Mac was asleep", isOn: $runLate)
-        SettingsNote("Off, a run missed while your Mac slept or Serein was closed waits in Serein's chat with Run now and Skip.")
       }
       if isGoal {
         DatePicker("Ends", selection: $ends, displayedComponents: [.date])
@@ -1298,7 +1280,6 @@ private struct ReminderEditor: View {
         TextField("Progress note", text: $note, axis: .vertical)
           .textFieldStyle(.serein).lineLimit(2...6)
           .accessibilityLabel("Progress note")
-        SettingsNote("Each check reads this note and writes the next one from web pages, so read it as such. Undo an edit in Recent changes to schedules.")
       }
       if let problem { Text(problem).role(.meta).foregroundStyle(p.danger) }
       HStack {
@@ -1377,9 +1358,7 @@ private struct WatchEditor: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 16) {
-      PageHeader("Edit alert", subtitle: "Saved changes apply at once. Undo them in Recent changes to schedules.") {
-        EmptyView()
-      }
+      PageHeader("Edit alert") { EmptyView() }
       TextField("Name", text: $name).textFieldStyle(.serein).accessibilityLabel("Alert name")
       TextField(watch.kind == .script ? "AppleScript read" : "Page address", text: $source, axis: .vertical)
         .textFieldStyle(.serein).font(UIStyle.monoMeta).lineLimit(1...8)

@@ -70,9 +70,11 @@ struct AppearancePicker: View {
   @ObservedObject private var appearance = AppearanceController.shared
   @Environment(\.palette) var p
   var body: some View {
-    Picker("Appearance", selection: Binding(get: { appearance.preference }, set: { appearance.set($0) })) {
-      ForEach(AppearancePreference.allCases, id: \.self) { Text($0.label).tag($0) }
-    }.pickerStyle(.segmented).labelsHidden().fixedSize()
+    SereinSegmentedPicker(
+      "Appearance",
+      selection: Binding(get: { appearance.preference }, set: { appearance.set($0) }),
+      options: AppearancePreference.allCases.map { ($0, $0.label) }
+    ).fixedSize()
       .accessibilityLabel("Appearance")
   }
 }

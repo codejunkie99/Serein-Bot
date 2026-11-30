@@ -27,7 +27,7 @@ struct TaskOptionsRow: View {
         if agent.mode == .project, let project {
           place("folder", project.name, help: project.path)
           if TaskWorktree.isRepository(project.path) {
-            Toggle("Own copy", isOn: $agent.useWorktree).toggleStyle(.checkbox)
+            Toggle("Own copy", isOn: $agent.useWorktree).toggleStyle(SettingsToggleStyle())
               .help("Works in its own copy of the folder. Your files stay as they are.")
           }
         }
@@ -70,17 +70,19 @@ struct TaskOptionsRow: View {
   private var access: ProjectAccess { ProjectAccess(edits: agent.allowProjectEdits, permission: agent.permission) }
 
   private var permissionMenu: some View {
-    Menu {
-      Picker(Self.askBefore, selection: Binding(get: { access }, set: choose)) {
-        ForEach(ProjectAccess.allCases) { Text($0.title).tag($0) }
-      }.pickerStyle(.inline)
-      Divider()
-      Toggle("Record this task", isOn: Binding(get: { recordings.threads.contains(agent.conversationID) },
-                                               set: { recordings.set($0, thread: agent.conversationID) }))
+    SereinMenuButton(Self.askBefore, help: access.permission.detail) {
+      ProjectAccess.allCases.map { level in
+        SereinMenuItem.action(level.title, checked: access == level) { choose(level) }
+      } + [
+        .divider,
+        .action("Record this task", checked: recordings.threads.contains(agent.conversationID)) {
+          recordings.set(!recordings.threads.contains(agent.conversationID), thread: agent.conversationID)
+        },
+      ]
     } label: {
       Text(access.title).foregroundStyle(access == .full ? p.warning : p.ink).lineLimit(1)
-    }.composerMenu().fixedSize().disabled(agent.running)
-      .help(access.permission.detail).accessibilityLabel(Self.askBefore).accessibilityValue(access.title)
+    }.disabled(agent.running)
+      .accessibilityValue(access.title)
   }
 
   /// Full access asks once per project, as the project chip does.

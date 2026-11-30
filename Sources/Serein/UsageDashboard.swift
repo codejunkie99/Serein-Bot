@@ -27,9 +27,9 @@ struct UsageDashboard: View {
             .role(.meta)
         }
         Spacer()
-        Picker("Time range", selection: $period) {
-          Text("7 days").tag(7); Text("30 days").tag(30); Text("90 days").tag(90)
-        }.pickerStyle(.segmented).labelsHidden().frame(width: 220)
+        SereinSegmentedPicker("Time range", selection: $period, options: [
+          (7, "7 days"), (30, "30 days"), (90, "90 days"),
+        ]).frame(width: 220)
       }
       limits
       LazyVGrid(columns: [GridItem(.adaptive(minimum: 175), spacing: 10)], spacing: 10) {
@@ -52,19 +52,18 @@ struct UsageDashboard: View {
         .chartYAxis { AxisMarks(position: .leading) }
         .chartYScale(domain: 0...max(1, Double(rows.map(\.activeSeconds).max() ?? 0) / 60))
         .frame(height: 155)
-        SettingsNote("Minutes per day. Empty days have no recorded activity.")
       }
       SettingsGroup("Analysis") {
         ForEach(usage.ledger.insights(), id: \.self) { Text($0).font(UIStyle.body).foregroundStyle(p.secondary) }
         if let minutes = summary.minutesPerSession {
-          Text("On average, \(minutes.formatted(.number.precision(.fractionLength(1)))) active minutes each time you use Serein in this period.")
+          Text("\(minutes.formatted(.number.precision(.fractionLength(1)))) active min/session.")
             .font(UIStyle.body).foregroundStyle(p.secondary)
         }
       }
       models
       SettingsGroup("Local tracking", info: "Only daily time, use and download totals are saved. No URLs, file names, page content or user IDs. Private pages are excluded. Nothing is uploaded. Counts begin when tracking starts; other users and Serein app downloads are not measured here.") {
         Toggle("Record usage on this Mac", isOn: $enabled).disabled(usage.isPreview)
-        SettingsNote("Only daily time, use and download totals are saved. No URLs, file names, page content or user IDs. Private pages are excluded, and nothing is uploaded.")
+        SettingsNote("Saved on this Mac only.")
         HStack {
           Button("Export totals…") { usage.export() }.disabled(usage.isPreview)
           Spacer()
@@ -73,12 +72,20 @@ struct UsageDashboard: View {
         if let status = usage.status { Text(status).role(.meta) }
       }
     }
-    .confirmationDialog("Reset local usage?", isPresented: $confirmReset) {
-      Button("Reset usage", role: .destructive) { usage.reset() }
-    } message: { Text("Deletes the recorded usage totals. Downloaded files and your history stay on your Mac.") }
-    .confirmationDialog("Clear model usage?", isPresented: $confirmClear) {
-      Button("Clear model usage", role: .destructive) { routes.clear() }
-    } message: { Text("Every model starts again at zero. Warning levels and the reset day stay.") }
+    .sereinConfirm(
+      "Reset local usage?",
+      isPresented: $confirmReset,
+      message: "Deletes the recorded usage totals. Downloaded files and your history stay on your Mac.",
+      confirmTitle: "Reset usage",
+      destructive: true
+    ) { usage.reset() }
+    .sereinConfirm(
+      "Clear model usage?",
+      isPresented: $confirmClear,
+      message: "Every model starts again at zero. Warning levels and the reset day stay.",
+      confirmTitle: "Clear model usage",
+      destructive: true
+    ) { routes.clear() }
   }
 
   /// Every limit Serein knows, as a meter for this period (UsageMeter): each model's warn level
@@ -89,7 +96,7 @@ struct UsageDashboard: View {
     let meters = routes.meters + (RelayOrchestrator.shared?.reminders ?? []).compactMap { $0.meter(now: now) }
     return SettingsGroup("Limits this period", info: "A model's limit is the warning level you pick for it under Models. A schedule's is the weekly limit set on it.") {
       if meters.isEmpty {
-        Text("No limits set. Pick a warning level for a model under Models.").role(.meta)
+        Text("No limits set.").role(.meta)
       }
       ForEach(meters) { meter in
         let warning = meter.warning(at: now)
@@ -117,7 +124,7 @@ struct UsageDashboard: View {
     SettingsGroup("Models", info: "Counted on this Mac when a turn Serein started ends: one call, and the tokens the AI app printed in its own output (reported by CLI), or about one token per four characters of Serein's prompt and the reply (estimate). Nothing is read from the provider's files or account, and nothing is sent. A model's cell in the model list turns amber at its warning level. Deleting usage/routes.json in Serein's library also starts over.") {
       let counted = routes.ledger.days(14).filter { $0.calls > 0 || $0.tokens > 0 }
       if counted.isEmpty {
-        Text("No model turns counted yet. Serein counts each turn it starts when the turn ends.").role(.meta)
+        Text("No model turns counted yet.").role(.meta)
       } else {
         ForEach(counted, id: \.day) { day in
           HStack {
@@ -159,7 +166,6 @@ struct UsageDashboard: View {
             choices: (1...28).map { SettingsChoice(value: $0, label: "\($0)") })
         }
       }
-      SettingsNote("Counted on this Mac from what your AI app reports, or estimated from the text. Nothing is read from the provider's files or account, and nothing is sent.")
       HStack {
         Spacer()
         Button("Clear model usage…") { confirmClear = true }.disabled(routes.ledger.entries.isEmpty)

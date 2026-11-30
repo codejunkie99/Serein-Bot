@@ -226,11 +226,11 @@ struct SignInImportView: View {
       Text("No browser profile with sign-ins was found on this Mac.")
         .foregroundStyle(p.secondary)
     } else {
-      Picker("Browser", selection: $model.profileID) {
-        ForEach(model.profiles) { profile in
-          Text("\(profile.browser) — \(profile.profile)").tag(Optional(profile.id))
-        }
-      }.pickerStyle(.menu)
+      SettingsPopUp(
+        "Browser",
+        selection: $model.profileID,
+        choices: model.profiles.map { SettingsChoice(value: Optional($0.id), label: "\($0.browser) — \($0.profile)") }
+      )
     }
     VStack(alignment: .leading, spacing: 6) {
       switch model.profile?.browser {
@@ -259,9 +259,7 @@ struct SignInImportView: View {
     Text("Check the sites to stay signed in to. Unchecked sites are left out.")
       .foregroundStyle(p.secondary)
     HStack(spacing: 8) {
-      TextField("Find a site", text: $model.query).textFieldStyle(.plain).textInputCursor().padding(8)
-        .background(p.card, in: RoundedRectangle(cornerRadius: UIStyle.controlRadius))
-        .overlay(RoundedRectangle(cornerRadius: UIStyle.controlRadius).stroke(p.borderStrong))
+      TextField("Find a site", text: $model.query).textFieldStyle(.serein)
       Button("All") { model.chosen.formUnion(shown.map(\.site)) }.buttonStyle(QuietButton())
       Button("None") { model.chosen.subtract(shown.map(\.site)) }.buttonStyle(QuietButton())
     }
@@ -281,7 +279,7 @@ struct SignInImportView: View {
               Text("\(site.cookies.count)").font(UIStyle.font(11)).foregroundStyle(p.faint)
                 .accessibilityLabel("\(site.cookies.count) cookies")
             }
-          }.toggleStyle(.checkbox).padding(.vertical, 5).padding(.horizontal, 8)
+          }.toggleStyle(SettingsToggleStyle()).padding(.vertical, 5).padding(.horizontal, 8)
         }
       }
     }.background(p.card, in: RoundedRectangle(cornerRadius: UIStyle.controlRadius))

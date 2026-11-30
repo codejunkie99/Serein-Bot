@@ -31,20 +31,17 @@ struct ComputerPlacePicker: View {
       .environment(\.palette, p)
     }
     // Nothing moves across: the computer where it is now is deleted first.
-    .confirmationDialog(
+    .sereinConfirm(
       "Move \(name)'s computer to \(moving?.label ?? "another place")?",
-      isPresented: Binding(get: { moving != nil }, set: { if !$0 { moving = nil } }), titleVisibility: .visible
+      isPresented: Binding(get: { moving != nil }, set: { if !$0 { moving = nil } }),
+      message: computer.place == .unavailable
+        ? ComputerPlace.unavailableMove
+        : "Its computer on \(host.placeName(computer)) is deleted first, and with it \(host.lossList(computer)). The new one starts empty. \(name) keeps its chats, memory and routines.",
+      confirmTitle: "Move Computer",
+      destructive: true
     ) {
-      Button("Move Computer", role: .destructive) {
-        if let place = moving { Task { await host.setPlace(place, for: computer) } }
-        moving = nil
-      }
-    } message: {
-      if computer.place == .unavailable {
-        Text(ComputerPlace.unavailableMove)
-      } else {
-        Text(verbatim: "Its computer on \(host.placeName(computer)) is deleted first, and with it \(host.lossList(computer)). The new one starts empty. \(name) keeps its chats, memory and routines.")
-      }
+      if let place = moving { Task { await host.setPlace(place, for: computer) } }
+      moving = nil
     }
   }
 

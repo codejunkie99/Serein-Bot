@@ -2296,13 +2296,15 @@ struct RelayPanelView: View {
   private var headerButtons: some View {
     HStack(spacing: docked ? 0 : 8) {
       if !docked {
-        Menu {
-          ForEach(ApprovalLevel.chatChoices, id: \.self) { level in
-            Toggle(level.menuTitle, isOn: Binding(get: { relay.level == level }, set: { if $0 { controller.setLevel(level) } }))
+        SereinMenuButton("Change what Serein asks about", help: "Change what Serein asks about") {
+          ApprovalLevel.chatChoices.map { level in
+            SereinMenuItem.action(level.menuTitle, checked: relay.level == level) {
+              controller.setLevel(level)
+            }
           }
         } label: {
           Text("Asks before: \(relay.level.title.lowercased())").font(UIStyle.micro).foregroundStyle(p.secondary)
-        }.menuStyle(.borderlessButton).fixedSize().help("Change what Serein asks about")
+        }
       }
       // Words, not puzzles: the two things people look for, then the quieter ones. The narrow
       // column keeps the words for Stop only; what Serein asks before lives on every approval

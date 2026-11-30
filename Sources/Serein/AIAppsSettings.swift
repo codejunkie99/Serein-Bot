@@ -25,10 +25,10 @@ struct AIAppsSettings: View {
   @ViewBuilder private func sub(_ key: String) -> some View {
     switch key {
     case AIAppsKey.helpers:
-      SettingsPageHeader("Background helpers", sentence: "Small jobs your AI app does on its own. Each switch says what it sends.")
+      SettingsPageHeader("Background helpers")
       FeatureSettings()
     default:
-      SettingsPageHeader("Other agents that use Serein", sentence: "Let an agent outside Serein work on web pages through it, in its own tabs.")
+      SettingsPageHeader("Other agents that use Serein")
       if let access = OutsideAgents.shared { OutsideAgentsSettings(access: access).id("MCP connection") }
     }
   }
@@ -70,7 +70,7 @@ private struct AIAppsPage: View {
       }
       HarnessSettingsSection(agent: agent)
       SettingsAdvanced(page: "Agents", count: 9) {
-        SettingsRowList("New chats", note: "The message box picks these for each chat too.") {
+        SettingsRowList("New chats") {
           startsWith
           if !effortLevels.isEmpty { effortRow }
           permissionsRow
@@ -82,7 +82,7 @@ private struct AIAppsPage: View {
         EditApprovalSettings(browser: browser)
         AgentHistorySettings(browser: browser)
       }
-      SettingsMovedNote("Mac permissions are in Settings › Privacy.")
+      SettingsMovedNote("Mac permissions moved to Privacy")
     }
   }
 
@@ -128,7 +128,7 @@ private struct AIAppsPage: View {
   private var effortRow: some View {
     let choices: [SettingsChoice<String>] = effortLevels.map { SettingsChoice(value: $0, label: EffortLadder.label($0)) }
     return SettingsChoiceRow(
-      title: "Effort", answer: "How long the model thinks before it answers", selection: $agent.taskDefault.effort,
+      title: "Effort", answer: "", selection: $agent.taskDefault.effort,
       choices: choices
     ) {
       SettingsGlyphTile(systemName: "gauge.with.dots.needle.33percent")
@@ -160,16 +160,16 @@ private struct AIAppsPage: View {
 /// Privacy › Mac permissions (it was Privacy › Mac permissions): Full Disk Access, the Mac permissions,
 /// and Let assistants work in the background (MacBackground; off by default).
 struct MacPermissionsSettings: View {
-  @GateStorage(MacBackgroundPolicy.enabledKey) var macBackground = false
+  @GateStorage(MacBackgroundPolicy.enabledKey) var macBackground = true
   var body: some View {
     VStack(alignment: .leading, spacing: 24) {
-      SettingsPageHeader("Mac permissions", sentence: "For tasks sent to Anywhere: AI apps see and operate Mac apps, one approved step at a time.")
+      SettingsPageHeader("Mac permissions")
       SettingsBlock("Mac permissions") {
         FullDiskAccessWarning()
         MacAccessRows()
         Toggle("Let assistants work in the background", isOn: $macBackground)
+          .toggleStyle(SettingsToggleStyle())
           .onChange(of: macBackground) { _, on in if !on { MacBackground.shared.turnedOff() } }
-        SettingsNote("Serein acts in the app's window without moving your pointer. Some apps need the foreground.")
       }
     }
   }

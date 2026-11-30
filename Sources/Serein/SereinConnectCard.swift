@@ -94,21 +94,23 @@ struct SereinHeldRows: View {
   }
   /// Connect, as the header's connect pill offers it: a choice, never an install by itself.
   private func connectMenu(label: String, help: String) -> some View {
-    Menu {
+    SereinMenuButton("\(label). \(help)", help: help) {
       let menu = SereinConnect.menuChoices
-      // A system menu row is one line of words, so each says its app and its next step.
-      ForEach(menu.here + menu.other) { choice in
-        Button(SereinConnect.nextStep(choice).map { "\(choice.name) · \($0)" } ?? choice.name) {
+      return menu.here.map { choice in
+        SereinMenuItem.action(SereinConnect.nextStep(choice).map { "\(choice.name) · \($0)" } ?? choice.name) {
           SereinConnect.shared.start(choice.driver)
         }
-      }
-      Divider()
-      Button("Other AI Apps…") { SereinConnect.shared.showOtherApps() }
+      } + menu.other.map { choice in
+        SereinMenuItem.action(SereinConnect.nextStep(choice).map { "\(choice.name) · \($0)" } ?? choice.name) {
+          SereinConnect.shared.start(choice.driver)
+        }
+      } + [
+        .divider,
+        .action("Other AI Apps…") { SereinConnect.shared.showOtherApps() },
+      ]
     } label: {
       Text(label).font(UIStyle.metaStrong).foregroundStyle(p.accent)
-    }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-      .help(help)
-      .accessibilityLabel("\(label). \(help)")
+    }
   }
   /// Serein's own words, not a model's: a quiet line with the petal. Its actions follow the words
   /// on the same line when it fits; otherwise they sit on a line of their own under them.

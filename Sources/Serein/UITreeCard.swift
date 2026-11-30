@@ -346,10 +346,7 @@ struct UIBlockView: View {
       controlLabel(AssistantType.meta, p.secondary)
       ViewThatFits(in: .horizontal) {
         GoalSegments(label: label, options: options.map { ($0, $0) }, selection: pick)
-        Picker(label, selection: pick) {
-          ForEach(options, id: \.self) { option in Text(verbatim: option).tag(option) }
-        }
-        .pickerStyle(.menu).labelsHidden().fixedSize()
+        SettingsPopUp(label, selection: pick, choices: options.map { SettingsChoice(value: $0, label: $0) }, showsTitle: false)
       }
     }
   }

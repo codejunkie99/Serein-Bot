@@ -282,14 +282,14 @@ struct ReferenceSettings: View {
         SettingsRowList("From somewhere else") {
           SettingsSummaryRow(
             title: "Import a chat from Claude Code or Codex",
-            answer: "Choose one session log and confirm its project folder. Resume keeps its session.",
+            answer: "",
             hint: "Opens a file chooser", open: { agent.importSession() }
           ) {
             SettingsGlyphTile(systemName: "bubble.left")
           }
         }
         SettingsSection(PasswordsKey.bring, title: "Bring from your browser") {
-          SettingsPageHeader("Bring from your browser", sentence: "Bookmarks, history, cookies and sign-ins from your browser or a file. Nothing changes in your browser.")
+          SettingsPageHeader("Bring from your browser")
           importSettings
         }
       }
@@ -299,22 +299,15 @@ struct ReferenceSettings: View {
     VStack(alignment: .leading, spacing: 24) {
       SettingsBlock("From your browser") {
         HStack {
-          VStack(alignment: .leading, spacing: 4) {
-            Text("Bookmarks and history")
-            Text("Detect local browser profiles, preview counts, then choose exactly what to import.")
-              .foregroundStyle(p.secondary)
-          }
+          Text("Bookmarks and history")
           Spacer()
           Button("Open browser import…") { showBrowserImport = true }
         }
-        SettingsNote("Serein reads a temporary local snapshot and never changes the source browser. Passwords, cookies, passkeys and sign-in secrets are excluded.")
+        SettingsNote("Read-only; excludes passwords and cookies.")
       }
       SettingsBlock("From a file", info: "Sign-ins and cookies you bring work on pages you open in Serein, and on a task you start from one of those pages. Cookie import accepts only an explicit Netscape cookies.txt export and asks again before writing website data. Passkeys remain with your browser or credential provider.") {
         HStack {
-          VStack(alignment: .leading, spacing: 4) {
-            Text("Bookmarks HTML")
-            Text("Import links from your browser into Saved.").foregroundStyle(p.secondary)
-          }
+          Text("Bookmarks HTML")
           Spacer()
           Button("Import Bookmarks HTML…") { importBookmarks() }
         }

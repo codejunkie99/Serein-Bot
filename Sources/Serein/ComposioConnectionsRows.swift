@@ -49,16 +49,15 @@ struct ComposioConnectionsRows: View {
           BrandLogo(.composio)
         } trailing: {
           if apps.on {
-            Menu {
-              Button("Refresh") { refresh() }.disabled(busy)
-              Divider()
-              Button("Turn Off and Remove the Key") { turnOff() }
-                .accessibilityHint("Removes your Composio key from this Mac")
+            SereinMenuButton("Composio actions", help: "Refresh, or turn off") {
+              [
+                SereinMenuItem.action("Refresh", disabled: busy) { refresh() },
+                .divider,
+                .action("Turn Off and Remove the Key", destructive: true) { turnOff() },
+              ]
             } label: {
               InterfaceIcon(systemName: "ellipsis", size: 14).foregroundStyle(p.secondary)
-                .frame(width: 28, height: 24).contentShape(Rectangle())
-            }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-              .help("Refresh, or turn off").accessibilityLabel("Composio actions")
+            }
           }
         } live: {
           if !apps.on { setup.padding(.leading, 42) }
@@ -75,14 +74,14 @@ struct ComposioConnectionsRows: View {
       guard apps.on else { return }
       do { try await apps.refresh() } catch { status = error.localizedDescription }
     }
-    .confirmationDialog(
+    .sereinConfirm(
       "Disconnect \(leaving.map { ConnectedApps.name($0.app) } ?? "this app")?",
-      isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }), titleVisibility: .visible
+      isPresented: Binding(get: { leaving != nil }, set: { if !$0 { leaving = nil } }),
+      message: "Composio deletes this connection and revokes its sign-in. Serein can no longer use it.",
+      confirmTitle: "Disconnect",
+      destructive: true
     ) {
-      Button("Disconnect", role: .destructive) { if let leaving { disconnect(leaving) } }
-      Button("Cancel", role: .cancel) { leaving = nil }
-    } message: {
-      Text("Composio deletes this connection and revokes its sign-in. Serein can no longer use it.")
+      if let leaving { disconnect(leaving) }
     }
   }
 
@@ -150,10 +149,11 @@ struct ComposioConnectionsRows: View {
       HStack {
         Text("What Serein may do")
         Spacer()
-        Picker("What Serein may do", selection: $changes) {
-          Text("Read").tag(false)
-          Text("Read and change").tag(true)
-        }.pickerStyle(.segmented).labelsHidden().fixedSize()
+        SereinSegmentedPicker(
+          "What Serein may do",
+          selection: $changes,
+          options: [(false, "Read"), (true, "Read and change")]
+        ).fixedSize()
           .onChange(of: changes) { _, on in GateSettings.shared.set(on, forKey: ComposioApps.changesKey) }
       }
       SettingsNote(changes

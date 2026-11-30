@@ -25,14 +25,15 @@ struct PluginSettings: View {
         Text("Each one shows what it can reach before it runs, stays walled off from your files, and asks you before it sends, deletes or pays for anything.")
           .role(.meta).fixedSize(horizontal: false, vertical: true)
         Spacer(minLength: 8)
-        Menu {
-          Button("From a Folder…", action: add)
-          Button("From GitHub…", action: addFromGitHub).disabled(fetching)
-          Button("From the Plugin Index…") { showingIndex = true }.disabled(fetching)
+        SereinMenuButton("Add a plugin") {
+          [
+            SereinMenuItem.action("From a Folder…", add),
+            .action("From GitHub…", disabled: fetching, addFromGitHub),
+            .action("From the Plugin Index…", disabled: fetching) { showingIndex = true },
+          ]
         } label: {
           Text("Add Plugin")
-        }.menuStyle(.button).buttonStyle(PrimaryButton()).fixedSize()
-          .accessibilityLabel("Add a plugin")
+        }.buttonStyle(PrimaryButton())
       }
       // Bring the servers and skills set up in the person's other AI apps; each arrives off.
       HStack(spacing: 14) {
@@ -410,12 +411,14 @@ private struct PluginRow: View {
       }
     }
     .frame(maxWidth: .infinity, alignment: .leading).settingsCard()
-    .confirmationDialog("Remove \(package.name)?", isPresented: $removing, titleVisibility: .visible) {
-      Button("Remove", role: .destructive) {
-        do { try host.remove(package) } catch { message = error.localizedDescription }
-      }
-    } message: {
-      Text("Serein deletes this plugin's folder and the keys you saved for it. You can add it again later.")
+    .sereinConfirm(
+      "Remove \(package.name)?",
+      isPresented: $removing,
+      message: "Serein deletes this plugin's folder and the keys you saved for it. You can add it again later.",
+      confirmTitle: "Remove",
+      destructive: true
+    ) {
+      do { try host.remove(package) } catch { message = error.localizedDescription }
     }
   }
 

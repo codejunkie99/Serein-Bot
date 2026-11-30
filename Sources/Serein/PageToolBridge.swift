@@ -162,6 +162,7 @@ struct PageToolSettings: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
       Toggle("Let agents use tools that sites offer", isOn: $enabled)
+        .toggleStyle(SettingsToggleStyle())
         .onChange(of: enabled) { _, on in PageTools.setEnabled(on) }
         .accessibilityHint("Off by default. Only the sites listed below, and you approve every call.")
       Text("Some sites publish tools for AI agents. With this on, an agent may ask to call one on a site you list here. Every call shows the site, the tool and exactly what will be sent, and waits for you; scheduled tasks never call one. What a site says about its tools is treated as untrusted. Applies to agent tabs opened after you turn it on.")

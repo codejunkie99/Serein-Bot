@@ -61,7 +61,7 @@ struct ClearBrowsingDataSheet: View {
         }
         Text(kind.detail).role(.meta)
       }
-    }.toggleStyle(.checkbox).padding(.vertical, 10)
+    }.toggleStyle(SettingsToggleStyle()).padding(.vertical, 10)
       .accessibilityValue(BrowsingDataClear.summary(kind: kind, count: n, range: range))
   }
   var total: Int {

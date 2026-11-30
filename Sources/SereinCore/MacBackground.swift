@@ -5,8 +5,11 @@ import Foundation
 /// with keys addressed to that app's process alone, so the person's pointer, front app and focus
 /// stay theirs. Every step still asks on the mac_act card. The words and refusals are pure here.
 public enum MacBackgroundPolicy {
-  /// Settings › Privacy › Mac permissions: off until the person turns it on.
+  /// Settings › Privacy › Mac permissions: on by default until the person turns it off.
   public static let enabledKey = "serein.mac.background"
+  public static func isEnabled(in store: SettingsStore = GateSettings.shared) -> Bool {
+    store.object(forKey: enabledKey) as? Bool ?? true
+  }
   /// The answer to any step the app offers no background way to do (a point on a canvas, a drag).
   public static let needsForeground =
     "This needs the foreground; ask to use foreground mode. mac_act without background asks the person on its own card."

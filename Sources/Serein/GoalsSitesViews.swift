@@ -206,10 +206,15 @@ struct GoalTrackerCard: View {
       .background(p.card, in: RoundedRectangle(cornerRadius: 16))
       .overlay(RoundedRectangle(cornerRadius: 16).stroke(p.line, lineWidth: 1))
       .sheet(isPresented: $editing) { PersonalGoalEditor(editing: card) { editing = false } }
-      .confirmationDialog("Delete “\(card.title)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
-        Button("Delete goal", role: .destructive) { attempt { try book.delete(id) } }
-        Button("Cancel", role: .cancel) {}
-      } message: { Text("Its steps, recorded progress and reminder go with it. This cannot be undone.") }
+      .sereinConfirm(
+        "Delete “\(card.title)”?",
+        isPresented: $confirmDelete,
+        message: "Its steps, recorded progress and reminder go with it. This cannot be undone.",
+        confirmTitle: "Delete goal",
+        destructive: true
+      ) {
+        attempt { try book.delete(id) }
+      }
   }
   private func record(_ goal: PersonalGoal) {
     attempt {

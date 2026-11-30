@@ -88,9 +88,11 @@ private struct DirectConnectionRow: View {
       if connection.enabled, connection.directHTTP == true, let first = connection.models.first {
         let selected = connection.models.contains(model) ? model : first
         HStack {
-          Picker("Model", selection: Binding(get: { selected }, set: { model = $0; status = "" })) {
-            ForEach(connection.models, id: \.self) { Text($0).tag($0) }
-          }
+          SettingsPopUp(
+            "Model",
+            selection: Binding(get: { selected }, set: { model = $0; status = "" }),
+            choices: connection.models.map { SettingsChoice(value: $0, label: $0) }
+          )
           Button(checking ? "Testing…" : "Test model") {
             checking = true
             Task { @MainActor in
@@ -112,11 +114,13 @@ private struct DirectConnectionRow: View {
         }
         Button("Remove connection", role: .destructive) { confirmingRemoval = true }
       }
-      .confirmationDialog("Remove " + connection.name + " and its saved key?", isPresented: $confirmingRemoval) {
-        Button("Remove connection", role: .destructive) {
-          do { try store.remove(connection.id) } catch { status = error.localizedDescription }
-        }
-        Button("Cancel", role: .cancel) {}
+      .sereinConfirm(
+        "Remove " + connection.name + " and its saved key?",
+        isPresented: $confirmingRemoval,
+        confirmTitle: "Remove connection",
+        destructive: true
+      ) {
+        do { try store.remove(connection.id) } catch { status = error.localizedDescription }
       }
       if !status.isEmpty { Text(status).font(.caption) }
     }.disabled(checking)

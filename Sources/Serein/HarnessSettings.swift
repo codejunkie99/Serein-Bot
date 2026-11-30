@@ -280,30 +280,36 @@ private struct HarnessCard: View {
   @ViewBuilder var installed: some View {
     let sources = instance.driver.capabilitySources
     if !sources.isEmpty {
-      DisclosureGroup(isExpanded: $capsExpanded) {
-        VStack(alignment: .leading, spacing: 8) {
-          if sources.hasProjectScope, !projects.isEmpty {
-            SettingsPopUp("Also show", selection: $capsProject,
-              choices: [SettingsChoice(value: String?.none, label: "Your setup only")]
-                + projects.map { SettingsChoice(value: String?.some($0.path), label: $0.name) })
-              .onChange(of: capsProject) { _, _ in loadCaps(force: true) }
-          }
-          if !sources.verified {
-            Text("Read from \(instance.name)'s documentation; not yet checked against a running copy.")
-              .role(.meta).foregroundStyle(p.faint).fixedSize(horizontal: false, vertical: true)
-          }
-          if capsLoading {
-            SettingsLoading(retry: { loadCaps(force: true) })
-          } else if let caps, !caps.isEmpty {
-            capGroup("Skills", caps.skills)
-            capGroup("Commands", caps.commands)
-            capGroup("Connected tools", caps.mcpServers)
-          } else if caps != nil {
-            Text("Nothing installed that Serein can see.").role(.meta).foregroundStyle(p.faint)
-          }
-        }.padding(.top, 4)
-      } label: {
-        Text("Skills, commands and tools").role(.meta)
+      VStack(alignment: .leading, spacing: 4) {
+        HStack(spacing: 6) {
+          DisclosureChevron(open: $capsExpanded, name: "skills, commands and tools")
+          Button { capsExpanded.toggle() } label: {
+            Text("Skills, commands and tools").role(.meta)
+          }.buttonStyle(.pressable)
+        }
+        if capsExpanded {
+          VStack(alignment: .leading, spacing: 8) {
+            if sources.hasProjectScope, !projects.isEmpty {
+              SettingsPopUp("Also show", selection: $capsProject,
+                choices: [SettingsChoice(value: String?.none, label: "Your setup only")]
+                  + projects.map { SettingsChoice(value: String?.some($0.path), label: $0.name) })
+                .onChange(of: capsProject) { _, _ in loadCaps(force: true) }
+            }
+            if !sources.verified {
+              Text("Read from \(instance.name)'s documentation; not yet checked against a running copy.")
+                .role(.meta).foregroundStyle(p.faint).fixedSize(horizontal: false, vertical: true)
+            }
+            if capsLoading {
+              SettingsLoading(retry: { loadCaps(force: true) })
+            } else if let caps, !caps.isEmpty {
+              capGroup("Skills", caps.skills)
+              capGroup("Commands", caps.commands)
+              capGroup("Connected tools", caps.mcpServers)
+            } else if caps != nil {
+              Text("Nothing installed that Serein can see.").role(.meta).foregroundStyle(p.faint)
+            }
+          }.padding(.top, 4)
+        }
       }
       .onChange(of: capsExpanded) { _, open in if open { loadCaps() } }
     }
@@ -354,11 +360,14 @@ private struct HarnessCard: View {
         : "Off: Serein runs \(instance.name) apart from your connected tools, connectors and API keys.")
         .role(.meta).foregroundStyle(on ? p.warning : p.faint).fixedSize(horizontal: false, vertical: true)
     }
-    .alert("Use your own \(instance.name) setup?", isPresented: $confirmOwnSetup) {
-      Button("Use My Setup", role: .destructive) { registry.setOwnSetup(instance.driver, true) }
-      Button("Cancel", role: .cancel) {}
-    } message: {
-      Text(Self.ownSetupWarning(instance.driver))
+    .sereinConfirm(
+      "Use your own \(instance.name) setup?",
+      isPresented: $confirmOwnSetup,
+      message: Self.ownSetupWarning(instance.driver),
+      confirmTitle: "Use My Setup",
+      destructive: true
+    ) {
+      registry.setOwnSetup(instance.driver, true)
     }
   }
   static func ownSetupWarning(_ driver: HarnessDriver) -> String {

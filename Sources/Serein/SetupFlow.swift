@@ -332,7 +332,7 @@ struct SetupFlow: View {
         if let sourceName {
           VStack(spacing: 4) {
             Toggle(isOn: $bring) { Text("Bring everything from \(sourceName)").lineLimit(1) }
-              .toggleStyle(.checkbox)
+              .toggleStyle(SettingsToggleStyle())
             Text(
               SetupSource.tellsPrivateWindows(sourceName)
                 ? "Bookmarks, history and passwords come by themselves; macOS asks first. You choose the sign-ins and the tabs."

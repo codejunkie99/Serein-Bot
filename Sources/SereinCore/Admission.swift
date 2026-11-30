@@ -56,6 +56,31 @@ public enum Admission {
     case .shareMemory, .makeLink, .board: return wordsNameIt ? .apply : .ask
     }
   }
+
+  /// Admission for `AssistantOp`:
+  /// - `.person` turns apply immediately with zero confirm cards unless the turn read outside
+  ///   content (webpages, emails, files), which is fenced.
+  /// - `.assistant` turns may autonomously update job, instructions, speaksFirst, and memory
+  ///   with Undo receipts when `readOutside` is false; model/device changes stay `.person`-only.
+  /// - `.unattended` turns (webhooks, scheduled external triggers) are fenced and refused.
+  public static func admit(_ op: AssistantOp, turn: Turn, readOutside: Bool) -> Verdict {
+    guard !readOutside else {
+      return .refuse(ChatSettings.afterOutside)
+    }
+    switch turn {
+    case .person:
+      return .apply
+    case .assistant:
+      switch op {
+      case .setJob, .setInstructions, .setProactive, .memory:
+        return .apply
+      case .setModel, .setDevice:
+        return .refuse("Only the person's own turn changes the assistant's model or device.")
+      }
+    case .unattended:
+      return .refuse("Unattended or webhook turns cannot change assistant settings or memory.")
+    }
+  }
 }
 
 /// Whether the person's own message names a change. It reads only verbs it knows: a message it

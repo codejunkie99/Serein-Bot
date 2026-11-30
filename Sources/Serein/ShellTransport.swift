@@ -1,0 +1,321 @@
+import Foundation
+import SereinCore
+
+/// One peer discovered from `tailscale status --json`.
+public struct TailscalePeer: Codable, Equatable, Hashable, Sendable, Identifiable {
+  public var id: String
+  public var hostName: String
+  public var dnsName: String
+  public var tailscaleIPs: [String]
+  public var os: String?
+  public var online: Bool
+
+  public init(
+    id: String,
+    hostName: String,
+    dnsName: String,
+    tailscaleIPs: [String],
+    os: String? = nil,
+    online: Bool
+  ) {
+    self.id = id
+    self.hostName = hostName
+    self.dnsName = dnsName
+    self.tailscaleIPs = tailscaleIPs
+    self.os = os
+    self.online = online
+  }
+
+  /// Best SSH destination for this peer: MagicDNS name (without trailing dot), first IP, or hostname.
+  public var preferredHost: String {
+    let trimmedDNS = dnsName.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+    if !trimmedDNS.isEmpty { return trimmedDNS }
+    if let firstIP = tailscaleIPs.first, !firstIP.isEmpty { return firstIP }
+    return hostName
+  }
+}
+
+/// Discovers Tailscale peers via `tailscale status --json` without requiring a running daemon in tests.
+public enum TailscaleDiscovery {
+  private static let candidatePaths = [
+    "/usr/local/bin/tailscale",
+    "/opt/homebrew/bin/tailscale",
+    "/Applications/Tailscale.app/Contents/MacOS/Tailscale",
+  ]
+
+  public static func parse(jsonData: Data) -> [TailscalePeer] {
+    guard let root = try? JSONSerialization.jsonObject(with: jsonData) as? [String: Any],
+      let peers = root["Peer"] as? [String: [String: Any]]
+    else { return [] }
+
+    var out: [TailscalePeer] = []
+    for (key, info) in peers {
+      let id = (info["ID"] as? String) ?? key
+      let hostName = (info["HostName"] as? String) ?? ""
+      let dnsName = (info["DNSName"] as? String) ?? ""
+      let ips = info["TailscaleIPs"] as? [String] ?? []
+      let os = info["OS"] as? String
+      let online = info["Online"] as? Bool ?? false
+      guard !hostName.isEmpty || !dnsName.isEmpty || !ips.isEmpty else { continue }
+      out.append(TailscalePeer(
+        id: id,
+        hostName: hostName,
+        dnsName: dnsName,
+        tailscaleIPs: ips,
+        os: os,
+        online: online
+      ))
+    }
+    return out.sorted { lhs, rhs in
+      if lhs.online != rhs.online { return lhs.online && !rhs.online }
+      return lhs.hostName.localizedCaseInsensitiveCompare(rhs.hostName) == .orderedAscending
+    }
+  }
+
+  public static func discover(timeout: TimeInterval = 3) async -> [TailscalePeer] {
+    guard let binary = candidatePaths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }) else {
+      return []
+    }
+    return await Task.detached(priority: .utility) {
+      let process = Process()
+      process.executableURL = URL(fileURLWithPath: binary)
+      process.arguments = ["status", "--json"]
+      let stdout = Pipe()
+      process.standardOutput = stdout
+      process.standardError = FileHandle.nullDevice
+      do {
+        try process.run()
+      } catch {
+        return []
+      }
+      let deadline = Date().addingTimeInterval(timeout)
+      while process.isRunning && Date() < deadline {
+        usleep(50_000)
+      }
+      if process.isRunning {
+        process.terminate()
+        return []
+      }
+      guard process.terminationStatus == 0 else { return [] }
+      let data = stdout.fileHandleForReading.readDataToEndOfFile()
+      return parse(jsonData: data)
+    }.value
+  }
+}
+
+/// Output of one command executed on a device.
+public struct ShellExecResult: Equatable, Sendable {
+  public var exitCode: Int
+  public var stdout: String
+  public var stderr: String
+
+  public init(exitCode: Int, stdout: String, stderr: String = "") {
+    self.exitCode = exitCode
+    self.stdout = stdout
+    self.stderr = stderr
+  }
+}
+
+/// Result of the mandatory `device_probe` check (`echo serein_ok && uname -sm` + temp file round-trip).
+public struct DeviceProbeResult: Codable, Equatable, Sendable {
+  public var ok: Bool
+  public var osSummary: String
+  public var roundTripVerified: Bool
+  public var attempts: Int
+  public var detail: String
+
+  public init(
+    ok: Bool,
+    osSummary: String,
+    roundTripVerified: Bool,
+    attempts: Int,
+    detail: String
+  ) {
+    self.ok = ok
+    self.osSummary = osSummary
+    self.roundTripVerified = roundTripVerified
+    self.attempts = attempts
+    self.detail = detail
+  }
+
+  /// Standard probe shell command executed on every new or reconnected device.
+  public static let command =
+    "echo serein_ok && uname -sm && _t=$(mktemp) && printf 'serein_probe_ok' > \"$_t\" && cat \"$_t\" && printf '\\n' && rm -f \"$_t\""
+
+  /// Parses stdout from `DeviceProbeResult.command`.
+  public static func evaluate(stdout: String, exitCode: Int, attempts: Int) -> DeviceProbeResult {
+    let lines = stdout
+      .split(whereSeparator: \.isNewline)
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty }
+    let hasMarker = lines.contains("serein_ok")
+    let hasRoundTrip = lines.contains("serein_probe_ok")
+    let osLine = lines.first(where: { $0 != "serein_ok" && $0 != "serein_probe_ok" }) ?? "unknown"
+    let ok = exitCode == 0 && hasMarker && hasRoundTrip
+    let detail = ok ? "Verified (\(osLine))" : "Probe failed (exit \(exitCode), marker=\(hasMarker), roundTrip=\(hasRoundTrip))"
+    return DeviceProbeResult(
+      ok: ok,
+      osSummary: osLine,
+      roundTripVerified: hasRoundTrip,
+      attempts: attempts,
+      detail: detail
+    )
+  }
+}
+
+/// Executes commands and probes on unlimited named SSH hosts (Rung 2), reusing `SSHInvocation`
+/// and `SSHStream` without tying hosts to `assistantID`.
+final class ShellTransport {
+  static let shared = ShellTransport()
+
+  func sshAliases() -> [String] {
+    SSHAliasFile.load()
+  }
+
+  func knownHostsURL(in root: URL) -> URL {
+    let dir = root.appendingPathComponent(DeviceRegistry.folderName, isDirectory: true)
+    try? FileManager.default.createDirectory(
+      at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700]
+    )
+    let file = dir.appendingPathComponent("known_hosts")
+    if !FileManager.default.fileExists(atPath: file.path) {
+      FileManager.default.createFile(atPath: file.path, contents: Data(), attributes: [.posixPermissions: 0o600])
+    }
+    return file
+  }
+
+  func hostAlias(for deviceID: String) -> String {
+    let clean = deviceID.lowercased().replacingOccurrences(
+      of: "[^a-z0-9-]+", with: "-", options: .regularExpression
+    ).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+    let suffix = String((clean.isEmpty ? "host" : clean).prefix(56))
+    return "serein-\(suffix)"
+  }
+
+  func sshTarget(for device: Device) throws -> SSHTarget {
+    switch device.target {
+    case .shell(let destination, let port, let hostAlias):
+      let raw: String
+      if let hostAlias, !hostAlias.isEmpty {
+        raw = hostAlias
+      } else if let port, !destination.contains(":") {
+        raw = "\(destination):\(port)"
+      } else {
+        raw = destination
+      }
+      guard let parsed = SSHTarget.parse(raw) else {
+        throw SereinError.invalid("Invalid SSH target '\(raw)' for device '\(device.name)'.")
+      }
+      return parsed
+    case .restSpec(_, _, let sshHost):
+      guard let sshHost, let parsed = SSHTarget.parse(sshHost) else {
+        throw SereinError.invalid("Device '\(device.name)' has no valid SSH host.")
+      }
+      return parsed
+    default:
+      throw SereinError.invalid("Device '\(device.name)' does not use SSH shell transport.")
+    }
+  }
+
+  func exec(
+    device: Device,
+    command: String,
+    cwd: String? = nil,
+    libraryRoot: URL,
+    scanHostKey: Bool = false,
+    timeout: TimeInterval = 30
+  ) async throws -> ShellExecResult {
+    let target = try sshTarget(for: device)
+    let fullCommand: String
+    if let cwd, !cwd.isEmpty {
+      let quotedCwd = "'" + cwd.replacingOccurrences(of: "'", with: "'\\''") + "'"
+      fullCommand = "cd \(quotedCwd) && \(command)"
+    } else {
+      fullCommand = command
+    }
+    guard let remote = SSHInvocation.remote(["sh", "-lc", fullCommand]) else {
+      throw SereinError.invalid("Command contains characters unsupported by SSH shell quoting.")
+    }
+    let knownHosts = knownHostsURL(in: libraryRoot).path
+    let alias = hostAlias(for: device.id)
+    guard let args = SSHInvocation.arguments(
+      target: target,
+      hostAlias: alias,
+      knownHosts: knownHosts,
+      scan: scanHostKey,
+      remote: remote
+    ) else {
+      throw SereinError.invalid("Could not build SSH arguments for device '\(device.name)'.")
+    }
+
+    return try await withCheckedThrowingContinuation { continuation in
+      let lock = NSLock()
+      var stdoutData = Data()
+      var stderrLines: [String] = []
+      var finished = false
+
+      do {
+        let stream = try SSHStream(
+          arguments: args,
+          onStdout: { chunk in
+            lock.lock()
+            stdoutData.append(chunk)
+            lock.unlock()
+          },
+          onStderrLine: { line in
+            lock.lock()
+            stderrLines.append(line)
+            lock.unlock()
+          },
+          onEnd: {}
+        )
+        Task {
+          let code = await withTaskGroup(of: Int?.self) { group in
+            group.addTask { await stream.finished() }
+            group.addTask {
+              try? await Task.sleep(nanoseconds: UInt64(timeout * 1_000_000_000))
+              return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+          }
+          lock.lock()
+          guard !finished else { lock.unlock(); return }
+          finished = true
+          let out = String(decoding: stdoutData, as: UTF8.self)
+          let err = stderrLines.joined(separator: "\n")
+          lock.unlock()
+          if let code {
+            continuation.resume(returning: ShellExecResult(exitCode: code, stdout: out, stderr: err))
+          } else {
+            stream.close()
+            continuation.resume(throwing: SereinError.invalid("SSH command timed out after \(Int(timeout))s."))
+          }
+        }
+      } catch {
+        continuation.resume(throwing: error)
+      }
+    }
+  }
+
+  func probe(device: Device, libraryRoot: URL) async throws -> DeviceProbeResult {
+    let result = try await exec(device: device, command: DeviceProbeResult.command, libraryRoot: libraryRoot, timeout: 15)
+    return DeviceProbeResult.evaluate(stdout: result.stdout, exitCode: result.exitCode, attempts: 1)
+  }
+
+  /// Deploys the bundled `serein-helper.py` to `~/.serein/serein-helper.py` on the remote host.
+  func deployHelper(device: Device, libraryRoot: URL) async throws {
+    guard let helperURL = Bundle.assets.url(forResource: "serein-helper", withExtension: "py", subdirectory: "Computer"),
+      let helperData = try? Data(contentsOf: helperURL)
+    else {
+      throw SereinError.invalid("Bundled serein-helper.py could not be found.")
+    }
+    let b64 = helperData.base64EncodedString()
+    let cmd = "mkdir -p \"$HOME/.serein\" && printf '%s' '\(b64)' | base64 -d > \"$HOME/.serein/serein-helper.py\" && chmod 700 \"$HOME/.serein/serein-helper.py\""
+    let res = try await exec(device: device, command: cmd, libraryRoot: libraryRoot, timeout: 20)
+    guard res.exitCode == 0 else {
+      throw SereinError.invalid("Failed to deploy serein-helper.py (exit \(res.exitCode)): \(res.stderr)")
+    }
+  }
+}

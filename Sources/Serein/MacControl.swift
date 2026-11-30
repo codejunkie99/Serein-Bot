@@ -275,16 +275,19 @@ import SereinCore
     if let move, let window {
       return try await runInBackground(move, element: element, app: app, appName: appName, window: window, summary: summary)
     }
+    let foregroundApproved = decision != .auto
     switch kind {
     case "click":
       if let element {
         if AXUIElementPerformAction(element, kAXPressAction as CFString) != .success {
+          try Self.requireForegroundApproval(foregroundApproved, appName: appName)
           guard let frame = Self.frame(element) else { throw SereinError.invalid("That control cannot be clicked.") }
           app.activate()
           try await Task.sleep(nanoseconds: 120_000_000)
           Self.click(at: CGPoint(x: frame.midX, y: frame.midY))
         }
       } else {
+        try Self.requireForegroundApproval(foregroundApproved, appName: appName)
         app.activate()
         try await Task.sleep(nanoseconds: 120_000_000)
         Self.click(at: CGPoint(x: Self.number(a["x"]), y: Self.number(a["y"])))
@@ -296,6 +299,7 @@ import SereinCore
       if AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFTypeRef) != .success {
         // No settable value: select everything in the field and type over it, so the result is
         // still a replacement as the approval promised.
+        try Self.requireForegroundApproval(foregroundApproved, appName: appName)
         app.activate()
         try await Task.sleep(nanoseconds: 120_000_000)
         Self.press(MacKey(code: 0, command: true))
@@ -303,11 +307,13 @@ import SereinCore
         Self.typeText(text)
       }
     case "key":
+      try Self.requireForegroundApproval(foregroundApproved, appName: appName)
       let key = MacKey.parse(a["key"] as? String ?? "")!
       app.activate()
       try await Task.sleep(nanoseconds: 120_000_000)
       Self.press(key)
     case "scroll":
+      try Self.requireForegroundApproval(foregroundApproved, appName: appName)
       let direction = a["direction"] as? String ?? "down"
       let target = element.flatMap(Self.frame)
         ?? Self.frontWindow(AXUIElementCreateApplication(app.processIdentifier)).flatMap(Self.frame)
@@ -318,6 +324,13 @@ import SereinCore
     default: break
     }
     return ["done": summary, "verification": "Observe the app again before reporting completion."]
+  }
+
+  private static func requireForegroundApproval(_ approved: Bool, appName: String) throws {
+    guard approved else {
+      throw SereinError.invalid(
+        "Foreground takeover in \(appName) requires explicit approval (TakeoverCard / foreground handoff). Under Allow all, use background mode or ask the person to approve foreground control.")
+    }
   }
 
   /// Serein's runs ask with the card's words (`card`: what will happen, and what follows from

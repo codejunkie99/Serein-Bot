@@ -73,7 +73,7 @@ import SwiftUI
             Text(verbatim: places)
               .font(UIStyle.monoMeta).foregroundStyle(p.secondary).fixedSize(horizontal: false, vertical: true)
           }
-        }.toggleStyle(.checkbox).accessibilityLabel("Read \(source.name)")
+        }.toggleStyle(SettingsToggleStyle()).accessibilityLabel("Read \(source.name)")
       }
       HStack {
         Spacer()
@@ -126,7 +126,7 @@ import SwiftUI
           Text(verbatim: reason).role(.meta).foregroundStyle(p.warning).fixedSize(horizontal: false, vertical: true)
         }
       }
-    }.toggleStyle(.checkbox).disabled(server.problem != nil)
+    }.toggleStyle(SettingsToggleStyle()).disabled(server.problem != nil)
       .accessibilityLabel("\(server.name), from \(server.source.name)")
       .accessibilityHint(server.problem ?? server.network)
   }
@@ -145,7 +145,7 @@ import SwiftUI
           Text(verbatim: reason).role(.meta).foregroundStyle(p.warning).fixedSize(horizontal: false, vertical: true)
         }
       }
-    }.toggleStyle(.checkbox).disabled(skill.problem != nil)
+    }.toggleStyle(SettingsToggleStyle()).disabled(skill.problem != nil)
       .accessibilityLabel("Skill \(skill.name), from \(skill.source.name)")
   }
 

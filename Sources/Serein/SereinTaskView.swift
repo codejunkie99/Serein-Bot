@@ -682,23 +682,28 @@ private struct SereinTaskOptions: View {
     let levels = chosen?.effortLevels ?? []
     VStack(alignment: .leading, spacing: 10) {
       Text("Next reply").font(UIStyle.bodyStrong)
-      Picker("Model", selection: Binding(get: { picked }, set: { model = $0 })) {
-        if models.isEmpty { Text(provider.shortName).tag("") }
-        ForEach(models) { item in Text(item.name.isEmpty ? item.id : item.name).tag(item.id) }
-        if !picked.isEmpty, !models.contains(where: { $0.id == picked }) { Text(picked).tag(picked) }
-      }
+      let modelChoices: [SettingsChoice<String>] = {
+        var list = models.map { SettingsChoice(value: $0.id, label: $0.name.isEmpty ? $0.id : $0.name) }
+        if models.isEmpty { list.append(SettingsChoice(value: "", label: provider.shortName)) }
+        if !picked.isEmpty, !models.contains(where: { $0.id == picked }) { list.append(SettingsChoice(value: picked, label: picked)) }
+        return list
+      }()
+      SettingsPopUp("Model", selection: Binding(get: { picked }, set: { model = $0 }), choices: modelChoices)
       // No Effort picker for a model that lists no levels: none is sent for it.
       if !levels.isEmpty {
-        Picker("Effort", selection: $effort) {
-          ForEach(levels, id: \.self) { level in Text(HarnessOption.effortLabel(level)).tag(level) }
-          if !levels.contains(effort) { Text(HarnessOption.effortLabel(effort)).tag(effort) }
-        }
+        let effortChoices: [SettingsChoice<String>] = {
+          var list = levels.map { SettingsChoice(value: $0, label: HarnessOption.effortLabel($0)) }
+          if !levels.contains(effort) { list.append(SettingsChoice(value: effort, label: HarnessOption.effortLabel(effort))) }
+          return list
+        }()
+        SettingsPopUp("Effort", selection: $effort, choices: effortChoices)
       }
       Text("Serein chooses where the task works and what it may touch. Show Details lists them.")
         .font(UIStyle.micro).foregroundStyle(p.secondary).fixedSize(horizontal: false, vertical: true)
       Divider().overlay(p.line)
       Toggle("Record this task", isOn: Binding(get: { recordings.threads.contains(thread) },
                                                set: { recordings.set($0, thread: thread) }))
+        .toggleStyle(SettingsToggleStyle())
       Text(TaskRecording.switchNote)
         .font(UIStyle.micro).foregroundStyle(p.secondary).fixedSize(horizontal: false, vertical: true)
     }.padding(16).frame(width: 280)

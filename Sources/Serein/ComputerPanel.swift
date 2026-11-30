@@ -129,11 +129,13 @@ struct ComputerPanel: View {
     .accessibilityValue("\(computer.place == .macOS && computer.state == .running && computer.macSetup != .ready ? "Setting up" : computer.state.label), \(controlLine)")
     .onAppear { if watching { host.watch(computer, true) } }
     .onDisappear { if watching { host.watch(computer, false) } }
-    .alert("Finish Mac setup", isPresented: $showingSetupHelp) {
-      Button("OK", role: .cancel) {}
-    } message: {
-      Text(computer.setupLine ?? MacComputerPolicy.setupLine)
-    }
+    .sereinConfirm(
+      "Finish Mac setup",
+      isPresented: $showingSetupHelp,
+      message: computer.setupLine ?? MacComputerPolicy.setupLine,
+      confirmTitle: "OK",
+      cancelTitle: "Close"
+    ) {}
   }
 
   @ViewBuilder private var macPreparation: some View {
@@ -190,30 +192,30 @@ struct ComputerPanel: View {
           }.buttonStyle(.plain).help("Open in a window").accessibilityLabel("Expand \(name)'s computer")
         }
       }
-      Menu {
+      SereinMenuButton("Controls for \(name)'s computer", help: "Computer controls") {
+        var items: [SereinMenuItem] = []
         if initialSetup || preparing || (computer.place == .macOS && computer.state == .running && computer.macSetup != .ready) {
-          Button("Cancel setup") { Task { await host.cancelSetup(computer) } }
+          items.append(.action("Cancel setup") { Task { await host.cancelSetup(computer) } })
         } else {
           if computer.state == .running {
-            Button("Pause") { Task { await host.pause(computer) } }
+            items.append(.action("Pause") { Task { await host.pause(computer) } })
           } else {
-            Button("Open computer") { Task { await host.resume(computer) } }
+            items.append(.action("Open computer") { Task { await host.resume(computer) } })
           }
           if computer.place != .macOS && computer.place != .builtIn {
-            Button(watching ? "Stop watching" : "Watch") {
+            items.append(.action(watching ? "Stop watching" : "Watch") {
               watching.toggle(); host.watch(computer, watching)
-            }
+            })
           }
           if computer.place == .macOS, computer.setupLine != nil {
-            Button("Setup help…") { showingSetupHelp = true }
+            items.append(.action("Setup help…") { showingSetupHelp = true })
           }
-          Button("Computer settings…") { TeamSheets.openSettings(TeamSheets.settingsPage(.computer)) }
+          items.append(.action("Computer settings…") { TeamSheets.openSettings(TeamSheets.settingsPage(.computer)) })
         }
+        return items
       } label: {
         InterfaceIcon(systemName: "ellipsis", size: 12).frame(width: 28, height: 28).contentShape(Rectangle())
-      }.menuStyle(.borderlessButton).menuIndicator(.hidden)
-        .frame(width: 28, height: 28)
-        .help("Computer controls").accessibilityLabel("Controls for \(name)'s computer")
+      }
     }
     .fixedSize(horizontal: true, vertical: true)
     .foregroundStyle(p.ink)
@@ -483,14 +485,20 @@ struct ComputerExtras: View {
     VStack(alignment: .leading, spacing: 16) {
       if !computer.jobs.isEmpty { jobs }
       // Notes and the shared folder stay one click away, closed, so the computer itself leads.
-      DisclosureGroup(isExpanded: $more) {
-        VStack(alignment: .leading, spacing: 16) {
-          notes
-          folder
-        }.padding(.top, 10)
-      } label: {
-        Text("Notes and shared folder").font(UIStyle.meta).foregroundStyle(p.secondary)
-      }.tint(p.secondary)
+      VStack(alignment: .leading, spacing: 10) {
+        HStack(spacing: 6) {
+          DisclosureChevron(open: $more, name: "notes and shared folder")
+          Button { more.toggle() } label: {
+            Text("Notes and shared folder").font(UIStyle.meta).foregroundStyle(p.secondary)
+          }.buttonStyle(.pressable)
+        }
+        if more {
+          VStack(alignment: .leading, spacing: 16) {
+            notes
+            folder
+          }
+        }
+      }
     }
     .frame(maxWidth: .infinity, alignment: .leading)
     .onAppear {

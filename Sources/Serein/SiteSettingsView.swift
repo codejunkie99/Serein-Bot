@@ -35,13 +35,14 @@ struct SiteListSettings: View {
         "Private pages and the pages tasks work on always deny location, notifications and autoplay with sound. WebKit has no per-site autoplay switch, so Serein enforces that choice in the page; it applies from the next page load."
       ).font(UIStyle.meta).foregroundStyle(p.secondary)
     }.font(UIStyle.body).foregroundStyle(p.ink).controlSize(.small)
-      .confirmationDialog(
-        "Forget all site choices?", isPresented: $confirmForget, titleVisibility: .visible
+      .sereinConfirm(
+        "Forget all site choices?",
+        isPresented: $confirmForget,
+        message: "Sites will ask again the next time they want location, notifications or media.",
+        confirmTitle: "Forget all sites",
+        destructive: true
       ) {
-        Button("Forget all sites", role: .destructive) { store.forgetAll() }
-        Button("Cancel", role: .cancel) {}
-      } message: {
-        Text("Sites will ask again the next time they want location, notifications or media.")
+        store.forgetAll()
       }
   }
 }
@@ -59,7 +60,7 @@ struct SiteRuleSettings: View {
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
-      Text("Never: Serein doesn’t open, read or act on the site, and its pages stay out of what Serein sees. Ask every step: every scroll and click there waits for you, whatever Autopilot says. A rule covers the site’s subdomains and applies to every task, schedule and alert. Send, pay, post and delete always ask.")
+      Text("Never skips the site; Ask every step pauses before each action.")
         .role(.meta).fixedSize(horizontal: false, vertical: true)
       if rules.isEmpty {
         Text("None. Serein treats every site the same way.").role(.meta)
@@ -165,31 +166,5 @@ struct KeptSignInSettings: View {
   private func signOut(_ site: String?) {
     browser.taskStores.signOut(site)
     kept = KeptSignIns.all()
-  }
-}
-
-/// Settings › Privacy › Routine steps go ahead on: the sites a task's clicks, typing and moves
-/// between pages go ahead on without a card, from the card's “Always allow routine steps”. Each
-/// has Remove; sending, paying, deleting and forms ask there as everywhere. No agent tool reads or
-/// writes this list.
-struct RoutineSiteSettings: View {
-  @ObservedObject private var watch = GateWatch.shared
-  @Environment(\.palette) private var p
-  var body: some View {
-    let sites = RoutineGrants.sites()
-    VStack(alignment: .leading, spacing: 8) {
-      if sites.isEmpty {
-        SettingsNote("None yet. On a card for a click or typing, “Always allow routine steps on …” adds the site here.")
-      } else {
-        ForEach(sites, id: \.self) { site in
-          HStack {
-            Text(site).font(UIStyle.body)
-            Spacer()
-            Button("Remove") { RoutineGrants.revoke(site) }.controlSize(.small).accessibilityLabel("Remove \(site)")
-          }
-        }
-        SettingsNote("Clicks, typing and moving between pages go ahead there. Sending, paying, deleting, forms and sign-ins still ask, and scheduled runs always ask.")
-      }
-    }
   }
 }

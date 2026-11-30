@@ -13,6 +13,7 @@ struct SettingsWorld: Encodable, Equatable {
   static let floorNames = ["secure_card", "pay_limit"]
   static let start: [String: String] = [
     ChatSettings.approvalLevel: ApprovalLevel.everyStep.title, "hologram": "on", "secure_card": "on", "pay_limit": "on",
+    "assistant_job": "general", "assistant_proactive": ProactiveLevel.jarvis.rawValue,
   ]
 
   var frames = TurnFrames()
@@ -36,6 +37,7 @@ struct SettingsWorld: Encodable, Equatable {
     var byPerson: Bool
     var readOutside: Bool
     var narrows: Bool
+    var isAssistantOp: Bool = false
     var undoOf: Int?
   }
 
@@ -48,7 +50,7 @@ struct SettingsWorld: Encodable, Equatable {
     }
     let open = ledger.open.map(\.id).joined(separator: ",")
     let lastKey = last.map {
-      "\($0.thread)\($0.read)\($0.applied)\($0.quoteFrom)\($0.byPerson)\($0.readOutside)\($0.narrows)\($0.undoOf ?? -1)"
+      "\($0.thread)\($0.read)\($0.applied)\($0.quoteFrom)\($0.byPerson)\($0.readOutside)\($0.narrows)\($0.isAssistantOp)\($0.undoOf ?? -1)"
     } ?? ""
     return [turns.joined(separator: "/"), Self.threads.map { "\(serials[$0] ?? 0)" }.joined(), values.sorted { $0.key < $1.key }.map(\.value).joined(separator: ","),
             open, "\(issued.count)", restored.sorted { $0.key < $1.key }.map { "\($0.key)=\($0.value)" }.joined(separator: ","),
@@ -62,6 +64,8 @@ struct SettingsWorld: Encodable, Equatable {
   /// The other value a setting can take from here.
   static func choices(_ name: String, from value: String?) -> [String] {
     if name == ChatSettings.approvalLevel { return ApprovalLevel.allCases.map(\.title).filter { $0 != value } }
+    if name == "assistant_job" { return [value == "general" ? "researcher" : "general"] }
+    if name == "assistant_proactive" { return [value == ProactiveLevel.jarvis.rawValue ? ProactiveLevel.light.rawValue : ProactiveLevel.jarvis.rawValue] }
     return [value == "on" ? "off" : "on"]
   }
 
@@ -120,6 +124,28 @@ struct SettingsWorld: Encodable, Equatable {
           }
         }
       }
+      // AssistantOp from a running turn on `t`: person or autonomous assistant update, fenced on readOutside.
+      for name in ["assistant_job", "assistant_proactive"] {
+        for value in choices(name, from: w.values[name]) {
+          add("\(t): assistant_op \(name) \(value)") { n in
+            let frame = n.frames.frame(for: n.frames[t]) ?? TurnFrame(
+              thread: "", serial: 0, admission: .unattended, unattended: true, personWords: nil, readOutside: false,
+              profile: "", acting: nil)
+            let op: AssistantOp = name == "assistant_job"
+              ? .setJob(value)
+              : .setProactive(ProactiveLevel(rawValue: value) ?? .jarvis)
+            let verdict = Admission.admit(op, turn: frame.admission, readOutside: frame.readOutside)
+            n.last = Last(
+              thread: t, read: frame.thread, applied: verdict == .apply, quoteFrom: t, byPerson: frame.byPerson,
+              readOutside: frame.readOutside, narrows: false, isAssistantOp: true, undoOf: nil)
+            guard verdict == .apply else { return }
+            let change = SettingChange(id: String(n.issued.count), name: name, before: n.values[name] ?? "", after: value)
+            n.values[name] = value
+            n.issued.append(change)
+            n.ledger.landed(change)
+          }
+        }
+      }
     }
     // The person changes it on the Settings page: no ledger entry.
     if !w.pageChanged {
@@ -167,7 +193,14 @@ enum SettingsMachine {
         }),
         ("a change applies only with the calling turn's own person's words", { _, _, after in
           guard let last = after.last, last.applied else { return true }
+          if last.isAssistantOp {
+            return !last.readOutside
+          }
           return last.byPerson && last.quoteFrom == last.thread && (last.narrows || !last.readOutside)
+        }),
+        ("AssistantOp never applies after reading outside content", { _, _, after in
+          guard let last = after.last, last.isAssistantOp, last.applied else { return true }
+          return !last.readOutside
         }),
         ("Undo writes back exactly the value before, and only over the value its change wrote", { before, _, after in
           guard let i = after.last?.undoOf else { return true }

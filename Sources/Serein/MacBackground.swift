@@ -46,7 +46,7 @@ struct MacBackgroundAsk {
   /// Tasks the person stopped: background work stays refused for the rest of each.
   private var stopped: Set<String> = []
 
-  static var enabled: Bool { GateSettings.shared.bool(forKey: MacBackgroundPolicy.enabledKey) }
+  static var enabled: Bool { MacBackgroundPolicy.isEnabled(in: GateSettings.shared) }
   static func key(_ app: NSRunningApplication) -> String { app.bundleIdentifier ?? (app.localizedName ?? "").lowercased() }
   /// This process, its bundle, or another Serein by name (a `swift run` build has no bundle id).
   static func isSerein(_ app: NSRunningApplication) -> Bool {
