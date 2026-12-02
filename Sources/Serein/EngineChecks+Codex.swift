@@ -120,6 +120,24 @@ extension SmokeTest {
     try check(
       CodexChecks.threadProblem(other, writable: true, approvalPolicy: "never", profile: CodexDriver.profile) != nil,
       "Another permissions profile is refused")
+    // Codex's standalone install: bin/codex -> standalone/current/bin/codex, current -> releases/<v>.
+    // The folder holding `current` must be readable too, or Codex cannot start itself for AGENTS.md.
+    let install = FileManager.default.temporaryDirectory.appendingPathComponent("serein-install-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: install) }
+    let standalone = install.appendingPathComponent("packages/standalone")
+    let release = standalone.appendingPathComponent("releases/0.172.0/bin")
+    let linkBin = install.appendingPathComponent("local/bin")
+    try FileManager.default.createDirectory(at: release, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: linkBin, withIntermediateDirectories: true)
+    FileManager.default.createFile(atPath: release.appendingPathComponent("codex").path, contents: Data())
+    try FileManager.default.createSymbolicLink(
+      atPath: standalone.appendingPathComponent("current").path, withDestinationPath: standalone.appendingPathComponent("releases/0.172.0").path)
+    try FileManager.default.createSymbolicLink(
+      atPath: linkBin.appendingPathComponent("codex").path, withDestinationPath: standalone.appendingPathComponent("current/bin/codex").path)
+    let installed = AgentFileGuard.installPaths(linkBin.appendingPathComponent("codex").path)
+    try check(
+      Set(installed) == Set([linkBin, standalone, standalone.appendingPathComponent("releases/0.172.0")].map { AgentFileGuard.physicalPath($0.path) }),
+      "A standalone Codex install opens the link folder, the folder of `current` and the release: \(installed)")
     // What codex-cli 0.171.0-alpha.13 reports for Serein's profiles (read live, 2026-11-23): the
     // temp folder the profile writes is listed as a root, for a read-only profile too.
     let readProfile = AgentFileGuard.codexProfile(folder: URL(fileURLWithPath: "/tmp/p"), writable: false)
