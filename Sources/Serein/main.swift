@@ -1283,8 +1283,9 @@ if CommandLine.arguments.contains("--verify-external-sessions") {
   MainActor.assumeIsolated {
     app.setActivationPolicy(.prohibited)
     checkExternalSessionDisplay()
+    checkAntigravitySessions()
   }
-  FileHandle.standardOutput.write(Data("PASS: external session counts, project markers, completion cleanup and read-only display\n".utf8))
+  FileHandle.standardOutput.write(Data("PASS: external session counts, project markers, completion cleanup and read-only display; Antigravity's past and working chats\n".utf8))
   exit(0)
 }
 if CommandLine.arguments.contains("--verify-tab-drag") {

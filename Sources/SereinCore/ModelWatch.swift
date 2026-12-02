@@ -62,7 +62,7 @@ public enum ModelSources {
     case .opencode: return (folder("XDG_CACHE_HOME", home + "/.cache") + "/opencode/models.json", nil)
     case .pi: return (folder("PI_CODING_AGENT_DIR", home + "/.pi/agent") + "/models-store.json", nil)
     // Gemini CLI keeps its files under ~/.gemini; Serein reads no model or sign-in file there.
-    case .claude, .cursor, .ohMyPi, .gemini: return (nil, nil)
+    case .claude, .cursor, .ohMyPi, .gemini, .antigravity: return (nil, nil)
     }
   }
   /// The file an app rewrites when it signs in or out, wherever that happens: a change re-checks
@@ -75,7 +75,7 @@ public enum ModelSources {
     switch driver {
     case .opencode: return folder("XDG_DATA_HOME", home + "/.local/share") + "/opencode/auth.json"
     case .grok: return folder("GROK_HOME", home + "/.grok") + "/auth.json"
-    case .claude, .codex, .cursor, .pi, .ohMyPi, .gemini: return nil
+    case .claude, .codex, .cursor, .pi, .ohMyPi, .gemini, .antigravity: return nil
     }
   }
   /// Codex: `{"models": [{"slug"}]}`. Grok: `{"models": {id: …}}`. OpenCode (models.dev):

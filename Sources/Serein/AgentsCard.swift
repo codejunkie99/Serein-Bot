@@ -245,7 +245,7 @@ struct AgentsCard: View {
   /// All, then each harness that has something to list, in the harnesses' order.
   func tabs(_ items: [Item]) -> [Provider?] {
     let present = Set(items.map(\.provider)).union([agent.provider])
-    return [nil] + Provider.allCases.filter(present.contains)
+    return [nil] + Provider.listed.filter(present.contains)
   }
 
   static func isRunning(_ item: Item) -> Bool {
@@ -279,7 +279,7 @@ struct AgentsCard: View {
   }
   func appeared() {
     if let forced = store.previewTab {
-      tab = forced == "all" ? nil : Provider.allCases.first { $0.driver?.rawValue == forced }
+      tab = forced == "all" ? nil : Provider.listed.first { $0.driver?.rawValue == forced }
       return
     }
     tab = agent.provider
@@ -376,7 +376,7 @@ struct AgentsCard: View {
         Text(title).font(UIStyle.meta).foregroundStyle(p.ink).lineLimit(1).truncationMode(.tail)
         Text("\(chats.count)").font(UIStyle.microMono).foregroundStyle(p.faint)
         Spacer(minLength: 0)
-        if tab == nil { AppMarks(providers: Provider.allCases.filter { p in chats.contains { $0.provider == p } }) }
+        if tab == nil { AppMarks(providers: Provider.listed.filter { p in chats.contains { $0.provider == p } }) }
       }.padding(.horizontal, 6).frame(height: 28).contentShape(Rectangle())
     }.buttonStyle(.pressable)
       .accessibilityLabel("\(title), \(chats.count) chat\(chats.count == 1 ? "" : "s")").accessibilityValue(open ? "Expanded" : "Collapsed")

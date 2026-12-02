@@ -867,6 +867,9 @@ enum HarnessProbe {
       {
         p.models = HarnessParse.grokEfforts(p.models, reply: reply)
       }
+    // Never probed: it is not in `allCases`, and Serein runs none of its commands.
+    case .antigravity:
+      break
     case .gemini:
       p.version = HarnessParse.version(run(["--version"], 6).output)
       let fileStamp = Self.stamp(executable, version: p.version)

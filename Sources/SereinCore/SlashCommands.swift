@@ -89,6 +89,7 @@ public enum SlashCommands {
     case .ohMyPi: return [("compact", "Compact Oh My Pi’s session context"), ("tree", "Browse Oh My Pi’s session tree"), ("fork", "Fork an Oh My Pi conversation"), ("resume", "Choose an Oh My Pi session"), ("model", "Choose Oh My Pi’s model"), ("settings", "Configure Oh My Pi’s native settings")]
     case .grok: return [("compact", "Compact Grok’s session context"), ("context", "Inspect Grok’s context usage"), ("resume", "Choose a Grok session"), ("sessions", "Manage Grok sessions"), ("skills", "Browse Grok skills"), ("mcps", "Manage Grok’s MCP servers"), ("help", "Open Grok’s command help")]
     case .gemini: return [("compress", "Compress Gemini’s session context"), ("resume", "Choose a Gemini session"), ("about", "Inspect Gemini CLI’s version"), ("mcp", "Manage Gemini’s MCP servers"), ("init", "Create project instructions with Gemini"), ("settings", "Configure Gemini’s native settings"), ("help", "Open Gemini’s command help")]
+    case .antigravity: return []
     }
   }
   public static func docs(_ driver: HarnessDriver) -> String {
@@ -101,6 +102,7 @@ public enum SlashCommands {
     case .ohMyPi: return "https://github.com/can1357/oh-my-pi/blob/main/docs/slash-command-internals.md"
     case .grok: return "https://docs.x.ai/build/modes-and-commands"
     case .gemini: return "https://github.com/google-gemini/gemini-cli/blob/main/docs/reference/commands.md"
+    case .antigravity: return "https://antigravity.google"
     }
   }
   public static let nativeACPNames: Set<String> = ["compact", "compress", "summarize"]

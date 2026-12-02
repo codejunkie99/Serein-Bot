@@ -140,7 +140,7 @@ public enum AgentSetup {
       case .gemini:
         out.append(SetupCommand(provider: provider, kind: .install, label: "Install \(name) with npm", shell: "npm install -g @google/gemini-cli", requires: "npm"))
         out.append(SetupCommand(provider: provider, kind: .install, label: "Install \(name) with Homebrew", shell: "brew install gemini-cli", requires: "brew"))
-      case .claude, .codex: break
+      case .claude, .codex, .antigravity: break
       }
       if let signIn = driver.signInCommand {
         out.append(SetupCommand(provider: provider, kind: .signIn, label: "Sign in to \(name)", shell: signIn, requires: nil))

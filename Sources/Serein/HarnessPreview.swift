@@ -49,7 +49,7 @@ extension HarnessRegistry {
         s.version = "1.0.0"
         s.signedIn = true
         s.acpArguments = ["--approval-mode", "default", "--acp"]
-      case .pi, .ohMyPi:
+      case .pi, .ohMyPi, .antigravity:
         s.installed = false
       }
       s.path = s.installed ? "/usr/local/bin/" + instance.driver.binaries[0] : nil

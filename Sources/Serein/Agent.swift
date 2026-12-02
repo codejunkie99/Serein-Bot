@@ -168,6 +168,9 @@ struct Provider: RawRepresentable, Codable, Hashable, Identifiable {
   static let claude = Provider(.claude)
   /// Every harness Serein knows, in driver order.
   static var allCases: [Provider] { HarnessDriver.allCases.map(Provider.init) }
+  /// Every app whose chats the Agents and Projects lists show: also Antigravity, which Serein reads
+  /// but never runs.
+  static var listed: [Provider] { HarnessDriver.watched.map(Provider.init) }
   var id: String { rawValue }
   var driver: HarnessDriver? { HarnessDriver(instanceID: rawValue) }
   var binary: String { driver?.binaries.first ?? rawValue }

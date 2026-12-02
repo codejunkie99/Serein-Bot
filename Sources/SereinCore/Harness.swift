@@ -14,6 +14,17 @@ public enum HarnessDriver: String, Codable, CaseIterable, Sendable {
   case ohMyPi = "omp"
   case grok
   case gemini
+  /// Google Antigravity, a desktop app with no agent CLI Serein can drive: Serein only reads its
+  /// chats (past ones for the Agents list, running ones as live sessions). It is left out of
+  /// `allCases`, so nothing offers to set it up, sign in to it, or start a turn in it.
+  case antigravity
+
+  /// The agents Serein can set up and run. Antigravity is read only, so it is not one of them.
+  public static var allCases: [HarnessDriver] { [.claude, .codex, .cursor, .opencode, .pi, .ohMyPi, .grok, .gemini] }
+  /// Every agent whose chats Serein reads, the read-only ones too.
+  public static var watched: [HarnessDriver] { allCases + [.antigravity] }
+  /// Serein reads its chats but cannot start or continue one.
+  public var readOnly: Bool { self == .antigravity }
 
   public var displayName: String {
     switch self {
@@ -25,6 +36,7 @@ public enum HarnessDriver: String, Codable, CaseIterable, Sendable {
     case .ohMyPi: return "Oh My Pi"
     case .grok: return "Grok"
     case .gemini: return "Gemini CLI"
+    case .antigravity: return "Antigravity"
     }
   }
   /// The id stored in threads and run records. Claude Code and Codex keep their old values.
@@ -53,6 +65,9 @@ public enum HarnessDriver: String, Codable, CaseIterable, Sendable {
     case .ohMyPi: return ["omp"]
     case .grok: return ["grok"]
     case .gemini: return ["gemini"]
+    // The desktop app's optional shell command. Never looked up (it is not in `allCases`): its
+    // running chats are found from its own database.
+    case .antigravity: return ["antigravity"]
     }
   }
   public enum Wire: String, Codable, Sendable {
@@ -63,6 +78,8 @@ public enum HarnessDriver: String, Codable, CaseIterable, Sendable {
     case .claude: return .claudeStream
     case .codex: return .codexAppServer
     case .cursor, .opencode, .grok, .gemini: return .acp
+    // Never used: Serein does not start Antigravity (`readOnly`).
+    case .antigravity: return .acp
     case .pi, .ohMyPi: return .piJSON
     }
   }
@@ -100,6 +117,8 @@ public enum HarnessDriver: String, Codable, CaseIterable, Sendable {
     // import does not read; Serein reads none of its sessions.
     case .gemini:
       return nil
+    case .antigravity:
+      return HarnessSessionStore(root: "~/.gemini/antigravity", pattern: "conversation_summaries.db", format: .sqlite, note: "SQLite database of every chat's title, folder and status; each chat's steps are in conversations/<id>.db.", verifiedLocally: true)
     }
   }
   /// Where the harness keeps its skills, slash commands and MCP-server config, in the user's setup
@@ -152,7 +171,7 @@ public enum HarnessDriver: String, Codable, CaseIterable, Sendable {
     case .grok:
       return CapabilitySources(
         mcp: [MCPFile((env("GROK_HOME") ?? home + "/.grok") + "/config.toml", .tomlTables)], verified: false)
-    case .gemini:
+    case .gemini, .antigravity:
       // Its commands, extensions and MCP servers live under ~/.gemini, beside its sign-in: nothing
       // is listed for it. (Oh My Pi's opt-in listing reads only the server names in settings.json.)
       return CapabilitySources(verified: false)
@@ -246,6 +265,7 @@ public enum HarnessDriver: String, Codable, CaseIterable, Sendable {
     switch self {
     case .claude, .codex, .cursor, .opencode, .grok: return true
     case .pi, .ohMyPi, .gemini: return false
+    case .antigravity: return true
     }
   }
   public var installHint: String {
@@ -259,6 +279,7 @@ public enum HarnessDriver: String, Codable, CaseIterable, Sendable {
     case .ohMyPi: return "npm install -g @oh-my-pi/pi-coding-agent"
     case .grok: return "See xAI's Grok CLI instructions"
     case .gemini: return "npm install -g @google/gemini-cli"
+    case .antigravity: return "Download Antigravity from https://antigravity.google"
     }
   }
   /// One line for places without the setup sheet (the picker's empty state).
@@ -266,7 +287,7 @@ public enum HarnessDriver: String, Codable, CaseIterable, Sendable {
     "Sign in from Settings › AI apps."
   }
   /// The sign-in command shown before it runs (HarnessCommands has the argv).
-  public var signInCommand: String? { HarnessCommands.signIn(self).display }
+  public var signInCommand: String? { readOnly ? nil : HarnessCommands.signIn(self).display }
   /// What the picker, Settings and a refused send say when the CLI reports it is signed out, for a
   /// CLI that signs in only from its own interactive start; nil for the generic wording.
   public var signedOutReason: String? {
@@ -283,6 +304,7 @@ public enum HarnessDriver: String, Codable, CaseIterable, Sendable {
     case .ohMyPi: return "https://www.npmjs.com/package/@oh-my-pi/pi-coding-agent"
     case .grok: return "https://www.npmjs.com/package/@xai-official/grok"
     case .gemini: return "https://github.com/google-gemini/gemini-cli"
+    case .antigravity: return "https://antigravity.google"
     }
   }
   /// The command that updates it: the CLI's own where it has one (it knows how it was installed:
@@ -299,6 +321,8 @@ public enum HarnessDriver: String, Codable, CaseIterable, Sendable {
     case .grok: return "grok update"
     // No update subcommand: npm (or Homebrew, HarnessCommands.update) installs the new release.
     case .gemini: return "npm install -g @google/gemini-cli@latest"
+    // The app updates itself; opening it starts that.
+    case .antigravity: return "open -b com.google.antigravity"
     }
   }
   /// Oldest CLI version Serein's launch arguments and environment scrub are verified against,
@@ -669,6 +693,9 @@ public struct HarnessCapabilities: Codable, Equatable, Sendable {
       c.supportsInterrupt = true
       c.notes.append(
         "Gemini CLI loads your ~/.gemini settings, extensions and connected tools, and keeps its own Google web search, and Serein cannot turn them off. Serein offers it for web, page, answer and Mac tasks, with Serein's web tools. Serein starts it in its default approval mode, so it asks before each command, file edit and web fetch, and Serein declines all but its own web tools, which count only when Gemini names them as tools of Serein's server (otherwise they are declined too); a tool your Gemini settings allow without asking still runs. It reads files, lists folders and searches the web without asking, but macOS walls it off from your mail, messages, browser data, keys, keychains, Serein's own website data and library, and other agents' sign-ins. Serein never reads its sign-in: sign in by running gemini once in Terminal. Checked against its documentation, not yet against a running copy.")
+    case .antigravity:
+      c.notes.append(
+        "Antigravity has no agent command Serein can start: Serein only reads its chats' titles, folders and status from ~/.gemini/antigravity, read only, and opens a chat in Antigravity itself.")
     }
     return c
   }
