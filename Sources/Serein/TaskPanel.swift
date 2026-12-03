@@ -482,6 +482,8 @@ struct HarnessGlyph: View {
   }
   /// The coloured logo for a harness whose company has one (Icons/logo-*.svg).
   static func colourBrand(_ provider: Provider) -> Brand? {
+    // Antigravity is read only, so it has no `driver` (HarnessDriver.allCases leaves it out).
+    if provider.rawValue == HarnessDriver.antigravity.instanceID { return .antigravity }
     switch provider.driver {
     case .claude?: return .claude
     case .codex?: return .codex

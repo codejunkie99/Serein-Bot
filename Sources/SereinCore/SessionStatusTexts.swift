@@ -276,6 +276,23 @@ public struct SessionFinish: Codable, Equatable, Sendable, Identifiable {
   }
 }
 
+/// A finished turn with its report, drawn as one row in the chat (`FinishReportRow`) that opens to
+/// the rest: the session it came from (`finish`), and the narrated report in its parts. The words
+/// are a model's reading of the other app's report, display only; the message's text keeps them
+/// whole for copying, search and anything that reads only text.
+public struct FinishReport: Codable, Equatable, Sendable {
+  public var finish: SessionFinish
+  public var outcome: String
+  public var notes: [String]
+  public var source: String
+  public init(finish: SessionFinish, outcome: String, notes: [String], source: String) {
+    self.finish = finish
+    self.outcome = outcome
+    self.notes = notes
+    self.source = source
+  }
+}
+
 /// Turns that ended with no report to tell share one card at the end of the chat, a row each,
 /// instead of a line each: the card grows while it is still the chat's last message, and a
 /// session that finishes again moves its own row to the end instead of adding one.

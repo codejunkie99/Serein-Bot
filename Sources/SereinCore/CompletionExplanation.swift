@@ -84,12 +84,30 @@ public enum CompletionExplanation {
       result.caveats.allSatisfy({ grounded($0, limit: 400) }), (failures.isEmpty && !unfinished) || !result.caveats.isEmpty else { return nil }
     return result
   }
+  /// The explanation in its three parts, kept apart so the chat can draw a finish as one row
+  /// (`FinishReport`): the result, each remaining limitation, and where it came from.
+  public struct Parts: Codable, Equatable, Sendable {
+    public var outcome: String
+    public var notes: [String]
+    public var source: String
+    public init(outcome: String, notes: [String], source: String) {
+      self.outcome = outcome
+      self.notes = notes
+      self.source = source
+    }
+    /// The words as one message: result, then the notes on one line, then the source.
+    public var text: String {
+      ([outcome] + (notes.isEmpty ? [] : [notes.joined(separator: " ")]) + [source]).joined(separator: "\n")
+    }
+  }
+  public static func parts(_ result: Response, evidence: Evidence, app: String, folder: String?) -> Parts? {
+    guard result.notify, let outcome = result.outcome else { return nil }
+    var notes = result.caveats.map(\.text)
+    if evidence.shortened { notes.append("I only had part of the record, so there may be more context.") }
+    return Parts(outcome: outcome.text, notes: notes,
+      source: "From \(app)\(folder.map { " · " + $0 } ?? ""). Based on its report; not independently verified.")
+  }
   public static func text(_ result: Response, evidence: Evidence, app: String, folder: String?) -> String {
-    guard result.notify, let outcome = result.outcome else { return "" }
-    var parts = [outcome.text]
-    if !result.caveats.isEmpty { parts.append(result.caveats.map(\.text).joined(separator: " ")) }
-    if evidence.shortened { parts.append("I only had part of the record, so there may be more context.") }
-    parts.append("From \(app)\(folder.map { " · " + $0 } ?? ""). Based on its report; not independently verified.")
-    return parts.joined(separator: "\n")
+    parts(result, evidence: evidence, app: app, folder: folder)?.text ?? ""
   }
 }

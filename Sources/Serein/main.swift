@@ -141,7 +141,10 @@ import SwiftUI
         FileHandle.standardError.write(Data("Serein UI preview: \(error.localizedDescription)\n".utf8))
         exit(2)
       }
-      if RelayOrchestrator.previewSeeded { RelayController.shared?.relay.previewSeed() }
+      if RelayOrchestrator.previewSeeded {
+        RelayController.shared?.relay.previewSeed()
+        RelayController.shared?.relay.previewAnswerable()
+      }
       RelayController.shared?.relay.previewTeam()
       // Held messages (no AI app, offline, written long ago), the ⌥Space bar, and the connect sheet.
       RelayController.shared?.relay.previewHeld()

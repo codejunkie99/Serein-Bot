@@ -11,6 +11,16 @@ extension AssistantCoreChecks {
     try check(parsed != nil, "A grounded explanation accepts the outcome and unresolved caveats")
     let words = CompletionExplanation.text(parsed!, evidence: evidence, app: "Codex", folder: "Serein")
     try check(words.contains("not independently verified") && words.contains("UI still needs acceptance"), "The explanation distinguishes reporting from independent verification")
+    let parts = CompletionExplanation.parts(parsed!, evidence: evidence, app: "Codex", folder: "Serein")
+    try check(parts?.text == words && parts?.notes == ["Hosted CI did not start, and the UI still needs acceptance."]
+      && parts?.source.contains("not independently verified") == true && parts?.outcome.hasPrefix("Build 1498") == true,
+      "A finish row's parts keep every note and the source, and read as the same words")
+    var message = AgentMessage(role: "assistant", text: words, notice: true)
+    message.aboutSession = "Codex|Serein"
+    message.report = parts.map { FinishReport(finish: SessionFinish(id: "e1", sessionID: "codex:1", app: "Codex", title: "Install",
+      folder: "Serein", minutes: 3, endedAt: Date()), outcome: $0.outcome, notes: $0.notes, source: $0.source) }
+    let saved = try JSONDecoder().decode(AgentMessage.self, from: JSONEncoder().encode(message))
+    try check(saved.report == message.report && saved.text == words, "A finish's report survives a save, its words kept whole for search")
     try check(CompletionExplanation.parse(good.replacingOccurrences(of: "Installed build 1498. Local checks passed.", with: "All remote tests passed"), evidence: evidence) == nil, "An invented supporting quote is rejected")
     try check(CompletionExplanation.parse(good.replacingOccurrences(of: "[\"ci\"]", with: "[]"), evidence: evidence) == nil, "A response cannot omit recorded failures")
     let quiet = #"{"notify":false,"outcome":null,"caveats":[],"failedActivityIDs":[]}"#

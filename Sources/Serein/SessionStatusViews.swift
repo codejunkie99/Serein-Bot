@@ -88,20 +88,17 @@ struct SessionFinishesCard: View {
   var body: some View {
     let newest = Array(rows.reversed())
     let shown = expanded ? newest : Array(newest.prefix(Self.folded))
-    VStack(alignment: .leading, spacing: 8) {
-      Text(rows.count == 1 ? "Session finished" : "\(rows.count) sessions finished")
-        .font(AssistantType.name).foregroundStyle(p.secondary)
-      VStack(spacing: 0) {
-        ForEach(shown) { finish in row(finish) }
-      }
+    // One line per finish, drawn like a report's row (`FinishReportRow`), with Open in place of
+    // its chevron: a finish with nothing to report has nothing to open under it.
+    VStack(alignment: .leading, spacing: 6) {
+      ForEach(shown) { finish in row(finish) }
       if rows.count > Self.folded {
         Button(expanded ? "Show fewer" : "Show \(rows.count - Self.folded) more") { expanded.toggle() }
           .buttonStyle(.pressable).font(AssistantType.meta).foregroundStyle(p.secondary)
+          .padding(.leading, 12)
       }
     }
-    .padding(.horizontal, 14).padding(.vertical, 12)
-    .frame(maxWidth: AssistantMetrics.cardWide, alignment: .leading)
-    .assistantCard(p)
+    .frame(maxWidth: AssistantMetrics.replyMax, alignment: .leading)
     .accessibilityElement(children: .contain)
     .accessibilityLabel(SessionFinishes.text(rows))
   }
@@ -111,13 +108,12 @@ struct SessionFinishesCard: View {
     let live = store.sessions.first { $0.id == finish.sessionID }
     let detail = [finish.title == nil ? nil : finish.app, finish.folder, finish.minutes.flatMap { $0 >= 1 ? SessionStatusWords.duration($0) : nil }]
       .compactMap { $0 }.joined(separator: " \u{00B7} ")
-    return HStack(spacing: 10) {
-      if let provider { ModelMonogram(provider: provider, size: 20) } else { Circle().fill(p.track).frame(width: 20, height: 20) }
-      VStack(alignment: .leading, spacing: 1) {
-        Text(verbatim: finish.title ?? finish.app).font(UIStyle.font(14)).foregroundStyle(p.ink).lineLimit(1).truncationMode(.tail)
-        if !detail.isEmpty {
-          Text(verbatim: detail).font(AssistantType.meta).foregroundStyle(p.secondary).lineLimit(1).truncationMode(.middle)
-        }
+    return HStack(spacing: 8) {
+      if let provider { ModelMonogram(provider: provider, size: 18) } else { Circle().fill(p.track).frame(width: 18, height: 18) }
+      Text(verbatim: finish.title ?? finish.app).font(AssistantType.name).foregroundStyle(p.ink)
+        .lineLimit(1).truncationMode(.tail).layoutPriority(1)
+      if !detail.isEmpty {
+        Text(verbatim: detail).font(AssistantType.meta).foregroundStyle(p.secondary).lineLimit(1).truncationMode(.middle)
       }
       Spacer(minLength: 8)
       Text(verbatim: Self.time(finish.endedAt)).font(AssistantType.meta).foregroundStyle(p.secondary).monospacedDigit().fixedSize()
@@ -128,7 +124,8 @@ struct SessionFinishesCard: View {
         .help("Open this \(finish.app) session")
         .opacity(opens ? 1 : 0).disabled(!opens).accessibilityHidden(!opens)
     }
-    .padding(.vertical, 6)
+    .padding(.leading, 12).padding(.trailing, 6).frame(minHeight: 38)
+    .finishLine(p)
     .accessibilityElement(children: .combine)
   }
 

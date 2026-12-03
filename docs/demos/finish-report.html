@@ -1,0 +1,923 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Finish report</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=swap">
+<style>
+/* z-stack:ui-demo · How a finished session reports in the chat without flooding it
+   Tokens below are neutral placeholders. Replace them with the project's own
+   (docs/DESIGN.md, a theme or tokens file). Keep the two dark blocks identical. */
+:root {
+  --page-bg: #EDEDEC; --window: #FCFCFC; --surface: #FFFFFF; --raised: #FFFFFF;
+  --ink: #1C1C1C; --secondary: #646464; --faint: #707070; --accent: #126FD4;
+  --line: rgba(28,28,28,.122); --hairline: rgba(28,28,28,.07); --strong: rgba(28,28,28,.239);
+  --hover: rgba(28,28,28,.059); --selected: rgba(28,28,28,.078); --track: rgba(28,28,28,.059);
+  --solid: #1C1C1C; --on-solid: #FCFCFC; --ok: #008048; --danger: #CD2834; --warn: #A35F00; --bubble: rgba(28,28,28,.059); --cc: #C15F3C;
+  --win-shadow: 0 0 0 1px rgba(28,28,28,.10), 0 24px 48px -28px rgba(0,0,0,.40);
+  --card-shadow: 0 1px 0 rgba(0,0,0,.03), 0 12px 32px -22px rgba(0,0,0,.28);
+  --card-shadow-hover: 0 1px 0 rgba(0,0,0,.03), 0 18px 40px -20px rgba(0,0,0,.34);
+  --sans: "Geist", ui-sans-serif, -apple-system, "SF Pro Text", system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Geist Mono", Menlo, monospace;
+  --radius: 12px; --ease: cubic-bezier(.16,1,.3,1); --fast: 150ms; --normal: 300ms;
+  --win-w: 620px; --win-h: 560px;
+  color-scheme: light;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --page-bg: #09090A; --window: #121212; --surface: #161616; --raised: #1F1F1F;
+  --ink: #F5F5F5; --secondary: #A8A8A8; --faint: #8D8D8D; --accent: #1E87F6;
+  --line: rgba(245,245,245,.102); --hairline: rgba(245,245,245,.06); --strong: rgba(245,245,245,.22);
+  --hover: rgba(245,245,245,.059); --selected: rgba(245,245,245,.078); --track: rgba(245,245,245,.059);
+  --solid: #F5F5F5; --on-solid: #121212; --ok: #00BA69; --danger: #FF6463; --warn: #E28600; --bubble: rgba(245,245,245,.059); --cc: #D97757;
+  --win-shadow: 0 0 0 1px rgba(255,255,255,.06), 0 24px 48px -28px rgba(0,0,0,.9);
+  --card-shadow: 0 0 0 1px rgba(255,255,255,.02), 0 12px 32px -22px rgba(0,0,0,.9);
+  --card-shadow-hover: 0 0 0 1px rgba(255,255,255,.04), 0 18px 40px -20px rgba(0,0,0,.95);
+  color-scheme: dark; } }
+:root[data-theme="dark"] {
+  --page-bg: #09090A; --window: #121212; --surface: #161616; --raised: #1F1F1F;
+  --ink: #F5F5F5; --secondary: #A8A8A8; --faint: #8D8D8D; --accent: #1E87F6;
+  --line: rgba(245,245,245,.102); --hairline: rgba(245,245,245,.06); --strong: rgba(245,245,245,.22);
+  --hover: rgba(245,245,245,.059); --selected: rgba(245,245,245,.078); --track: rgba(245,245,245,.059);
+  --solid: #F5F5F5; --on-solid: #121212; --ok: #00BA69; --danger: #FF6463; --warn: #E28600; --bubble: rgba(245,245,245,.059); --cc: #D97757;
+  --win-shadow: 0 0 0 1px rgba(255,255,255,.06), 0 24px 48px -28px rgba(0,0,0,.9);
+  --card-shadow: 0 0 0 1px rgba(255,255,255,.02), 0 12px 32px -22px rgba(0,0,0,.9);
+  --card-shadow-hover: 0 0 0 1px rgba(255,255,255,.04), 0 18px 40px -20px rgba(0,0,0,.95);
+  color-scheme: dark;
+}
+
+/* ---- Site: the frame around the options ---- */
+* { box-sizing: border-box; }
+html, body { margin: 0; }
+html { scroll-padding-top: 76px; }
+body { background: var(--page-bg); color: var(--ink); font: 14px/1.5 var(--sans); -webkit-font-smoothing: antialiased; }
+button, input, textarea, select { font: inherit; color: inherit; }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.site { max-width: 1600px; margin: 0 auto; padding: clamp(24px, 4vw, 56px) 16px 80px; display: grid; gap: 24px; }
+
+.mast { display: grid; gap: 8px; border-bottom: 2px solid var(--ink); padding-bottom: 20px; }
+.kicker { font: 500 12px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--accent); }
+.mast h1 { margin: 0; font: 600 clamp(28px, 1rem + 2.6vw, 48px)/1.06 var(--sans); letter-spacing: -.025em; max-width: 26ch; }
+.lede { margin: 0; color: var(--secondary); max-width: 68ch; font-size: 15px; }
+.meta { font: 12px var(--mono); color: var(--faint); }
+
+.bar { position: sticky; top: 0; z-index: 10; display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center;
+  justify-content: space-between; margin: -12px -16px 0; padding: 10px 16px; background: var(--page-bg);
+  background: color-mix(in srgb, var(--page-bg) 86%, transparent); -webkit-backdrop-filter: saturate(1.4) blur(12px);
+  backdrop-filter: saturate(1.4) blur(12px); border-bottom: 1px solid var(--hairline); }
+.bar-group { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.seg { display: inline-flex; flex-wrap: wrap; background: var(--track); border-radius: 16px; padding: 3px; gap: 2px; }
+.seg button { border: 0; background: transparent; color: var(--secondary); font-weight: 500; font-size: 12px;
+  padding: 6px 12px; border-radius: 999px; cursor: pointer; display: inline-flex; gap: 6px; align-items: center;
+  transition: background var(--fast), color var(--fast); }
+.seg button:hover { color: var(--ink); }
+.seg button:active { transform: translateY(1px); }
+.seg button[aria-pressed="true"], .seg button[aria-checked="true"] { background: var(--raised); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+.seg .rec { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.seg[hidden] { display: none; }
+
+/* Cards: one design each */
+#view { display: grid; gap: 28px; }
+.grid { display: grid; grid-template-columns: repeat(var(--cols, 2), minmax(0, 1fr)); gap: 20px; align-items: start; }
+.card { display: grid; gap: 12px; align-content: start; background: var(--surface); border: 1px solid var(--hairline);
+  border-radius: 16px; padding: 14px 14px 16px; box-shadow: var(--card-shadow); transition: box-shadow var(--normal) var(--ease); }
+.card:hover { box-shadow: var(--card-shadow-hover); }
+.card.rec { border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.card-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.card-head h2 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+.letter { font: 600 12px var(--mono); min-width: 28px; height: 28px; padding: 0 7px; display: inline-grid; place-items: center;
+  border-radius: 8px; background: var(--ink); color: var(--page-bg); }
+.card[data-today] .letter { background: var(--track); color: var(--secondary); }
+.chip { font: 500 11px var(--mono); letter-spacing: .04em; text-transform: uppercase; padding: 3px 8px; border-radius: 999px;
+  background: var(--track); color: var(--secondary); }
+.chip.accent { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.idea { margin: 0; }
+.points { margin: 0; padding-left: 18px; color: var(--secondary); }
+.cost { margin: 0; font: 12px/1.5 var(--mono); color: var(--secondary); }
+.missing { color: var(--faint); font-style: italic; }
+.ghost { justify-self: start; border: 1px solid var(--line); background: transparent; border-radius: 8px; padding: 7px 12px;
+  font-weight: 500; cursor: pointer; transition: background var(--fast); }
+.ghost:hover { background: var(--hover); }
+.ghost:active { transform: translateY(1px); }
+.ghost.tiny { padding: 3px 10px; font-size: 12px; margin-left: auto; }
+.pill { border: 1px solid var(--line); background: transparent; border-radius: 999px; padding: 5px 12px; font-size: 12px;
+  font-weight: 500; cursor: pointer; transition: background var(--fast); }
+.pill:hover { background: var(--hover); }
+.audit { font: 500 11px var(--mono); padding: 5px 10px; border-radius: 999px; color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.audit[data-ok="true"] { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.audit[hidden] { display: none; }
+
+/* The window each design is drawn in, scaled to fit */
+.stage { position: relative; width: 100%; overflow: hidden; border-radius: var(--radius); }
+.scaler { position: relative; width: var(--win-w); height: var(--win-h); transform-origin: top left; }
+.stage.slide .scaler { position: absolute; top: 0; left: 0; }
+.win { width: var(--win-w); height: var(--win-h); background: var(--window); border-radius: var(--radius);
+  overflow: hidden; display: flex; position: relative; box-shadow: var(--win-shadow); }
+.win > .baseline { width: 100%; height: 100%; object-fit: contain; background: var(--window); }
+.todo { flex: 1; margin: 24px; border: 1.5px dashed var(--strong); border-radius: var(--radius);
+  display: grid; place-content: center; gap: 6px; text-align: center; font-size: 18px; font-weight: 600; color: var(--secondary); }
+.todo small { font-size: 12px; font-weight: 400; color: var(--faint); }
+.slide .tag-l, .slide .tag-r { position: absolute; top: 10px; z-index: 2; font: 500 11px var(--mono); background: var(--ink);
+  color: var(--page-bg); padding: 2px 8px; border-radius: 6px; pointer-events: none; }
+.slide .tag-l { left: 10px; }
+.slide .tag-r { right: 10px; }
+.reveal { width: 100%; margin: 0; accent-color: var(--accent); }
+
+/* Interaction kit inside the designs */
+.win :is([data-act], [data-toggle], [data-set], [data-busy], [data-toast]) { cursor: pointer; }
+.win .demo-dead { outline: 2px dashed var(--danger); outline-offset: 2px; }
+.demo-toast { position: absolute; left: 50%; bottom: 28px; z-index: 20; transform: translate(-50%, 12px); opacity: 0;
+  pointer-events: none; background: var(--solid); color: var(--on-solid); font: 500 14px/1.3 var(--sans); padding: 10px 16px;
+  border-radius: 10px; box-shadow: 0 12px 32px -12px rgba(0,0,0,.45); transition: opacity var(--normal) var(--ease), transform var(--normal) var(--ease); }
+.demo-toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+/* Compare two */
+.compare, .focus { display: grid; gap: 16px; }
+.compare-ctl { display: flex; flex-wrap: wrap; gap: 10px 20px; align-items: center; }
+.side-pick { display: inline-flex; gap: 8px; align-items: center; }
+.side-pick > span { font: 500 11px var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; align-items: start; }
+
+/* How they differ */
+.traits { display: grid; gap: 10px; }
+.traits h2, .pick h2 { margin: 0; font: 600 12px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--faint); }
+.table-scroll { overflow-x: auto; border: 1px solid var(--hairline); border-radius: var(--radius); background: var(--surface); }
+.traits table { width: 100%; border-collapse: collapse; min-width: 560px; }
+.traits th, .traits td { text-align: left; vertical-align: top; padding: 10px 14px; border-bottom: 1px solid var(--hairline); }
+.traits thead th { font: 500 12px var(--mono); color: var(--secondary); }
+.traits tbody th { font-weight: 500; color: var(--secondary); width: 18%; }
+.traits tr:last-child > * { border-bottom: 0; }
+.traits tr.same td { color: var(--faint); }
+.traits td.changed { font-weight: 500; }
+.traits td.changed::before, .legend .dot { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+  background: var(--accent); margin: 0 8px 1px 0; vertical-align: middle; }
+.legend { margin: 0; font-size: 12px; color: var(--faint); }
+
+/* Pick */
+.pick { display: grid; gap: 10px; background: var(--surface); border: 1px solid var(--hairline); border-radius: 16px;
+  padding: 16px; box-shadow: var(--card-shadow); }
+.pick form { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.pick input { flex: 1 1 240px; min-width: 0; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.pick input::placeholder { color: var(--faint); }
+.go { border: 0; background: var(--solid); color: var(--on-solid); font-weight: 600; padding: 8px 14px; border-radius: 8px;
+  cursor: pointer; transition: opacity var(--fast); }
+.go:hover { opacity: .88; }
+.go:active { transform: translateY(1px); }
+.status { margin: 0; color: var(--secondary); font-size: 12px; min-height: 1em; overflow-wrap: anywhere; }
+.pick ol { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.pick li { display: flex; flex-wrap: wrap; gap: 4px 10px; color: var(--secondary); }
+.pick li b { color: var(--ink); font-weight: 600; }
+
+.hint { color: var(--faint); font-size: 12px; margin: 0; }
+kbd { font: 500 11px var(--mono); border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; }
+
+@media (max-width: 900px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 760px) { .pair { grid-template-columns: minmax(0, 1fr); } .bar { position: static; } }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; }
+}
+
+/* ---- The options' own styles go below this line ---- */
+.chat { flex: 1; display: flex; flex-direction: column; min-width: 0; font: 13px/1.45 var(--sans); color: var(--ink); }
+.chat .scroll { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 20px 24px 12px; display: flex; flex-direction: column; gap: 8px; }
+.chat .compose { margin: 0 24px 18px; height: 40px; border-radius: 20px; border: 1px solid var(--line); background: var(--surface);
+  display: flex; align-items: center; padding: 0 16px; color: var(--faint); }
+.me { align-self: flex-end; max-width: 70%; background: var(--bubble); border-radius: 14px; padding: 8px 12px; margin-bottom: 8px; }
+.post { width: 430px; max-width: 100%; background: var(--raised); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px;
+  display: flex; flex-direction: column; gap: 8px; }
+.post.text { background: var(--bubble); border-color: transparent; gap: 6px; }
+.post.text p { margin: 0; }
+.row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.sp { flex: 1; }
+.cc { width: 18px; height: 18px; flex: none; color: var(--cc); }
+.nm { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fr-meta { font-size: 12px; color: var(--secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fig { font: 12px var(--mono); color: var(--secondary); white-space: nowrap; }
+.add { color: var(--ok); } .del { color: var(--danger); }
+.fr-chip { font-size: 12px; padding: 1px 8px; border-radius: 10px; background: var(--track); color: var(--secondary); white-space: nowrap; }
+.fr-chip.ok { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.fr-chip.bad { color: var(--danger); background: color-mix(in srgb, var(--danger) 14%, transparent); }
+.fr-chip.warn { color: var(--warn); background: color-mix(in srgb, var(--warn) 14%, transparent); }
+.btn { height: 28px; padding: 0 12px; border-radius: 14px; border: 1px solid var(--line); background: var(--track); font-weight: 500; font-size: 12px; flex: none; }
+.btn:hover { background: var(--selected); } .btn:active { transform: scale(.97); }
+.lnk { white-space: nowrap; border: 0; background: none; padding: 2px 4px; margin: -2px -4px; border-radius: 6px; color: var(--secondary); font-size: 12px; display: inline-flex; align-items: center; gap: 4px; }
+.lnk:hover { color: var(--ink); background: var(--hover); }
+.chev { width: 10px; height: 10px; transition: transform var(--fast) var(--ease); }
+[aria-expanded="true"] .chev { transform: rotate(180deg); }
+.files { display: grid; grid-template-columns: 150px 1fr auto; gap: 4px 10px; align-items: center; }
+.files .path { font: 12px var(--mono); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fr-bar { height: 5px; border-radius: 3px; background: var(--track); overflow: hidden; display: flex; }
+.fr-bar i, .fr-bar b { display: block; height: 100%; } .fr-bar i { background: var(--ok); } .fr-bar b { background: var(--danger); }
+.cav { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
+.cav li { display: flex; gap: 8px; }
+.cav li::before { content: ""; width: 6px; height: 6px; border-radius: 3px; background: var(--warn); margin-top: 7px; flex: none; }
+.src { font-size: 12px; color: var(--faint); }
+.fold { display: grid; gap: 10px; padding-top: 10px; border-top: 1px solid var(--hairline); animation: fold var(--normal) var(--ease); }
+@keyframes fold { from { opacity: 0; transform: translateY(-4px); } }
+.lbl { font-size: 11px; font-weight: 500; color: var(--faint); text-transform: uppercase; letter-spacing: .04em; }
+.out { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.out.full { -webkit-line-clamp: unset; display: block; }
+.fail { color: var(--danger); }
+.line1 { width: 430px; max-width: 100%; border: 1px solid var(--line); background: var(--raised); border-radius: 12px; padding: 0 12px; height: 38px;
+  display: flex; align-items: center; gap: 8px; text-align: left; }
+.line1:hover { background: color-mix(in srgb, var(--raised) 92%, var(--ink)); }
+.line1[aria-expanded="true"] { border-radius: 12px 12px 0 0; border-bottom-color: var(--hairline); }
+.under { width: 430px; max-width: 100%; margin-top: -8px; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 12px 12px;
+  background: var(--raised); padding: 12px 14px; display: grid; gap: 10px; animation: fold var(--normal) var(--ease); }
+@media (prefers-reduced-motion: reduce) { .fold, .under { animation: none; } .chev { transition: none; } }
+
+
+</style>
+</head>
+<body>
+<main class="site">
+  <header class="mast">
+    <span class="kicker">z-stack:ui-demo · Round 1</span>
+    <h1>How a finished session reports in the chat without flooding it</h1>
+    <p class="lede">Every design on one page. Click inside them, compare two, try light and dark, then pick the one to build.</p>
+    <span class="meta" id="meta"></span>
+  </header>
+
+  <nav class="bar" aria-label="Demo controls">
+    <div class="seg" role="group" aria-label="View">
+      <button type="button" data-view="all" aria-pressed="true">All side by side</button>
+      <button type="button" data-view="compare" aria-pressed="false">Compare two</button>
+      <button type="button" data-view="focus" aria-pressed="false">One at a time</button>
+    </div>
+    <div class="bar-group">
+      <div class="seg" id="scenarios" role="group" aria-label="Scenario" hidden></div>
+      <div class="seg" role="group" aria-label="Clicks">
+        <button type="button" data-linked="on" aria-pressed="true" title="One click shows in every design">Linked</button>
+        <button type="button" data-linked="off" aria-pressed="false" title="Each design keeps its own clicks">Separate</button>
+      </div>
+      <button type="button" class="pill" data-reset title="Put every design back to its starting state">Reset</button>
+      <div class="seg" id="themes" role="group" aria-label="Theme">
+        <button type="button" data-theme-btn="dark" aria-pressed="false">Dark</button>
+        <button type="button" data-theme-btn="light" aria-pressed="false">Light</button>
+      </div>
+      <span class="audit" id="audit" role="status" hidden></span>
+    </div>
+  </nav>
+
+  <section id="view" aria-label="Designs"></section>
+
+  <section class="pick" id="pick" aria-labelledby="pick-title">
+    <h2 id="pick-title">Pick one to build</h2>
+    <div class="seg" id="pick-options" role="radiogroup" aria-label="Design to pick"></div>
+    <form id="pick-form">
+      <input id="pick-reason" maxlength="280" autocomplete="off" placeholder="Why this one? (optional)">
+      <button type="submit" class="go" id="pick-go">Pick</button>
+    </form>
+    <p class="status" id="pick-status" role="status"></p>
+    <ol id="pick-list" aria-label="Picks so far"></ol>
+  </section>
+
+  <p class="hint">Every design works: click, type, open menus. <kbd>Esc</kbd> closes menus and dialogs. Keys <kbd>1</kbd> to <kbd id="last-key">4</kbd>: jump to a design, set the right side in Compare, or switch in One at a time. Sample data only.</p>
+</main>
+
+<script>
+"use strict";
+const DEMO = {
+  "title": "How a finished session reports in the chat without flooding it",
+  "slug": "how-a-finished-session-reports-in-the-chat-witho",
+  "size": {
+    "w": 620,
+    "h": 560
+  },
+  "themes": [
+    "dark",
+    "light"
+  ],
+  "round": 1,
+  "date": "2026-12-02"
+};
+
+// Fill in, for every option:
+//   points: 2 or 3 trade-offs (the recommended one's downsides too)
+//   cost:   the cost to build, in hours or days
+//   traits: 3 to 5 short answers to the same questions, same keys in every option,
+//           e.g. { "Where pages live": "Sidebar", "Steps to connect": "2" }. They fill "How they differ".
+const OPTIONS = [
+  {
+    "id": "today",
+    "name": "Today",
+    "idea": "What ships now.",
+    "points": ["Three posts per finish: the diff, the Session finished card and the full report.", "Every caveat and the attribution line are always on screen, so three finishes fill the chat."],
+    "cost": "Nothing to build.",
+    "traits": {"Posts per finish": "3", "Height, collapsed": "About 17 lines", "Result sentence": "Always shown", "Caveats": "Always shown", "Clicks to everything": "0"}
+  },
+  {
+    "id": "a",
+    "name": "One card, folds open",
+    "idea": "Diff, finish card and report merge into one card: a one-line result, a stat row, and a Details fold for the rest.",
+    "points": ["One post per finish, about a third of today's height; the result sentence still reads without a click.", "Caveats hide behind Details, so only a count chip (\"2 notes\") and a failed chip say something went wrong. A failure keeps its red word in the header.", "Downside: a new card that replaces two views, and each message needs its own folded or open state."],
+    "cost": "About 1 day: a new card merging ReportReelCard and the SessionFinishesCard row, CompletionExplanation.text split into outcome, caveats and source, and per-message fold state.",
+    "traits": {"Posts per finish": "1", "Height, collapsed": "About 5 lines", "Result sentence": "Shown, 2 lines max", "Caveats": "Count chip; open in Details", "Clicks to everything": "1"},
+    "recommended": true
+  },
+  {
+    "id": "b",
+    "name": "Headline, show more",
+    "idea": "Posts stay separate but each is trimmed: the report shows its first sentence with Show more, the diff shows one stat line.",
+    "points": ["Smallest change: the same three posts, each trimmed, so nothing moves.", "Still three posts per finish, so a busy chat is shorter but not calmer.", "Two separate folds (files and notes) to open for the whole picture."],
+    "cost": "About half a day: clamp the report bubble with Show more, fold ReportReelCard's file bars behind a files link.",
+    "traits": {"Posts per finish": "3, trimmed", "Height, collapsed": "About 9 lines", "Result sentence": "Shown, 2 lines max", "Caveats": "Show 2 notes link", "Clicks to everything": "2"},
+    "recommended": false
+  },
+  {
+    "id": "c",
+    "name": "One-line row",
+    "idea": "The whole finish is a single row in the chat; clicking it opens everything underneath.",
+    "points": ["The calmest chat: a finish is one row, so ten finishes are ten lines.", "The result sentence is hidden too; the row only says what finished, the diff size and whether checks passed.", "Easy to scroll past a finish that needs attention; only the chips flag it."],
+    "cost": "About 1 day: a new row view with an attached fold, plus the same split of the report text as A.",
+    "traits": {"Posts per finish": "1", "Height, collapsed": "1 line", "Result sentence": "Hidden until opened", "Caveats": "Count chip; open below", "Clicks to everything": "1"},
+    "recommended": false
+  }
+];
+
+// State the designs read. Set starting values here: Object.assign(state, { page: "General", sw: { login: true } }).
+// Linked (the default) shares it across every design, so one click shows in all of them; Separate gives each its own.
+let state = {};
+const SCENARIOS = {};
+
+// Interaction kit: most controls need no code (z-stack:ui-demo step 4).
+//   data-toggle="sw.login"      flips a value: switches, checkboxes, expanders
+//   data-set="page=Usage;menu="  sets values, empty clears: tabs, nav, menu items, radios
+//   data-bind="query"           keeps a value in step with an input, select or checkbox
+//   data-busy="sync"            "busy", then "done" a moment later: Check now, Connect, Send
+//   data-toast="Saved"          a toast in that window (after busy, when both are set)
+//   data-static                 looks clickable, meant to do nothing
+//   data-act="name"             runs ACTIONS.name(el, event) for anything else
+// state.menu holds the open menu and state.dialog the open dialog: Esc closes both, a click elsewhere closes the menu.
+// Every design re-renders after each change, updating the page in place, so transitions run and scroll stays put.
+// Don't put `id`s inside designs: each design is on the page more than once. Use classes and data-*.
+const ACTIONS = {};
+
+// Today: the current screen, captured before any design was drawn, per theme when there are two.
+const BASELINE = {};
+const CC_ICON = `<svg class="cc" viewBox="0 0 24 24" aria-hidden="true"><g stroke="currentColor" stroke-width="2.4" stroke-linecap="round">${[0,45,90,135].map((r) => `<line x1="12" y1="3" x2="12" y2="21" transform="rotate(${r} 12 12)"/>`).join("")}</g></svg>`;
+const CHEV = `<svg class="chev" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+const FILES = [["native/gs…/bark_scene.rs", 1720, 100], ["native/gs…src/leaf.rs", 1181, 41], ["native/gs…canopy.wgsl", 967, 83], ["native/gs…/growth.rs", 944, 34]];
+const F1 = { id: "f1", title: "Oak bark and leaf texture pass", folder: "garden-sim", time: "3:32 PM", mins: 15, add: 4812, del: 903, n: 38, tests: "passed",
+  outcome: "The oak prototype in ~/Code/garden/oak-pass is partway done: two rounds of renders are saved as contact sheets in hero/out-r1 and hero/out-r2, and the current step lines up where each leaf texture's stem ends.",
+  caveats: ["It isn't finished, so there's no final look to review yet.", "Three early steps failed because the disk was running low. Cached files were cleared after you agreed, and the failed Python step was re-run without error."] };
+const F2 = { id: "f2", title: "Fix flaky wind sway test", folder: "garden-sim", time: "3:41 PM", mins: 6, add: 42, del: 17, n: 2, tests: "passed",
+  outcome: "The wind sway test now waits for the first frame before measuring, and it passed 50 runs in a row.", caveats: [] };
+const F3 = { id: "f3", title: "Migrate save files to v3", folder: "garden-sim", time: "3:55 PM", mins: 22, add: 610, del: 288, n: 9, tests: "failed", failed: true,
+  outcome: "Saves now write the v3 layout, but old v2 saves don't load yet.", caveats: ["Two loader tests fail on v2 fixtures; it stopped there and asked whether to keep a v2 reader."] };
+Object.assign(state, { finishes: [F1], open: {}, more: {}, files: {} });
+SCENARIOS["Typical"] = {};
+SCENARIOS["Clean finish"] = { finishes: [F2] };
+SCENARIOS["Failed"] = { finishes: [F3] };
+SCENARIOS["Three at once"] = { finishes: [F1, F2, F3] };
+
+const k = (n) => n >= 10000 ? (n / 1000).toFixed(1) + "k" : n.toLocaleString("en-US");
+const SRC = (f) => `<div class="src">From Claude Code · ${f.folder}. Based on its report; not independently verified.</div>`;
+const figs = (f) => `<span class="fig"><span class="add">+${k(f.add)}</span> <span class="del">−${k(f.del)}</span></span>`;
+const testChip = (f) => f.tests === "failed" ? `<span class="fr-chip bad">✕ Tests failed</span>` : `<span class="fr-chip ok">✓ Tests passed</span>`;
+const notes = (f) => f.caveats.length ? `<span class="fr-chip warn">${f.caveats.length} note${f.caveats.length > 1 ? "s" : ""}</span>` : "";
+const fileRows = (f) => { const max = Math.max(...FILES.map(([, a, d]) => a + d));
+  return `<div class="files">${FILES.slice(0, Math.min(4, f.n)).map(([p, a, d]) => `<span class="path">${p}</span>
+    <span class="fr-bar"><i style="width:${a / max * 100}%"></i><b style="width:${Math.max(2, d / max * 100)}%"></b></span>
+    <span class="fig">+${a} −${d}</span>`).join("")}</div>`; };
+const cavList = (f) => f.caveats.length ? `<ul class="cav">${f.caveats.map((c) => `<li>${c}</li>`).join("")}</ul>` : "";
+const openBtn = (f) => `<button class="btn" data-toast="Opens “${f.title}” in Claude Code">Open</button>`;
+const status = (f) => f.failed ? `Claude Code <span class="fail">couldn't finish</span>` : "Claude Code finished";
+const chat = (body) => `<div class="chat"><div class="scroll"><div class="me">Give the oak a proper bark and leaf pass, then fix whatever breaks.</div>${body}</div>
+  <div class="compose" data-static>Message Serein</div></div>`;
+
+function render_today() {
+  return chat(state.finishes.map((f) => `
+    <div class="post"><div class="row">${CC_ICON}<span class="nm">Claude Code in ${f.folder}</span></div>
+      <div class="row">${figs(f)}<span class="fr-meta">${f.n} files</span>${testChip(f)}<span class="fr-meta">${f.mins + 3} min</span></div>${fileRows(f)}</div>
+    <div class="post"><span class="fr-meta">Session finished</span><div class="row">${CC_ICON}<div style="min-width:0;flex:1"><div class="nm">${f.title}</div>
+      <div class="fr-meta">Claude Code · ${f.folder} · ${f.mins} min</div></div><span class="fr-meta">${f.time}</span>${openBtn(f)}</div></div>
+    <div class="post text"><p>${f.outcome}</p>${f.caveats.map((c) => `<p>${c}</p>`).join("")}${SRC(f)}</div>`).join(""));
+}
+
+// A: one card. Header, result sentence, chip row with Details; the fold holds notes, files, source.
+function render_a() {
+  return chat(state.finishes.map((f) => { const open = !!state.open[f.id];
+    return `<div class="post">
+      <div class="row">${CC_ICON}<div style="min-width:0;flex:1"><div class="nm">${f.title}</div><div class="fr-meta">${status(f)} · ${f.folder} · ${f.mins} min</div></div><span class="fr-meta">${f.time}</span>${openBtn(f)}</div>
+      <div class="out${open ? " full" : ""}">${f.outcome}</div>
+      <div class="row">${figs(f)}<span class="fr-meta">${f.n} files</span>${testChip(f)}${notes(f)}<span class="sp"></span>
+        <button class="lnk" data-toggle="open.${f.id}" aria-expanded="${open}">${open ? "Less" : "Details"} ${CHEV}</button></div>
+      ${open ? `<div class="fold">${f.caveats.length ? `<span class="lbl">Notes</span>${cavList(f)}` : ""}<span class="lbl">Changes · ${f.mins} min</span>${fileRows(f)}${SRC(f)}</div>` : ""}
+    </div>`; }).join(""));
+}
+
+// B: same three posts, each trimmed.
+function render_b() {
+  return chat(state.finishes.map((f) => { const more = !!state.more[f.id], files = !!state.files[f.id];
+    return `<div class="post"><div class="row">${CC_ICON}<span class="nm">Claude Code in ${f.folder}</span><span class="sp"></span>${figs(f)}${testChip(f)}
+        <button class="lnk" data-toggle="files.${f.id}" aria-expanded="${files}">${f.n} files ${CHEV}</button></div>${files ? `<div class="fold">${fileRows(f)}</div>` : ""}</div>
+    <div class="post"><div class="row">${CC_ICON}<div style="min-width:0;flex:1"><div class="nm">${f.failed ? `<span class="fail">Couldn't finish:</span> ` : ""}${f.title}</div>
+      <div class="fr-meta">Claude Code · ${f.folder} · ${f.mins} min</div></div><span class="fr-meta">${f.time}</span>${openBtn(f)}</div></div>
+    <div class="post text"><p class="out${more ? " full" : ""}">${f.outcome}</p>
+      ${more ? `${cavList(f)}${SRC(f)}` : ""}
+      <div><button class="lnk" data-toggle="more.${f.id}" aria-expanded="${more}">${more ? "Show less" : f.caveats.length ? `Show ${f.caveats.length} note${f.caveats.length > 1 ? "s" : ""}` : "Show source"} ${CHEV}</button></div></div>`; }).join(""));
+}
+
+// C: one row per finish; everything opens underneath.
+function render_c() {
+  return chat(state.finishes.map((f) => { const open = !!state.open[f.id];
+    return `<button class="line1" data-toggle="open.${f.id}" aria-expanded="${open}">${CC_ICON}<span class="nm" style="flex:1">${f.failed ? `<span class="fail">Couldn't finish</span> · ` : ""}${f.title}</span>
+      ${figs(f)}${f.failed ? `<span class="fr-chip bad">✕</span>` : `<span class="fr-chip ok">✓</span>`}${notes(f)}<span class="fr-meta">${f.time}</span>${CHEV}</button>
+      ${open ? `<div class="under"><div>${f.outcome}</div>${cavList(f)}${fileRows(f)}<div class="row"><span class="fr-meta">Claude Code · ${f.folder} · ${f.mins} min</span><span class="sp"></span>${openBtn(f)}</div>${SRC(f)}</div>` : ""}`; }).join(""));
+}
+
+const RENDER = { today: render_today, a: render_a, b: render_b, c: render_c };
+
+// ---- Picks ----
+// As written, a pick stays in this browser and is copied to paste back to Claude.
+// Publishing for a team? Replace submit() and list() with a shared store (z-stack:ui-demo, step 6).
+const CHOICE = {
+  async submit(pick) {
+    store.set("pick", pick);
+    const line = `Pick: ${pick.label}${pick.reason ? ` (${pick.reason})` : ""}`;
+    return (await copy(line)) ? "Copied. Paste it back to Claude." : line;
+  },
+  async list() {
+    const mine = store.get("pick");
+    return mine ? [{ ...mine, who: "You" }] : [];
+  },
+};
+
+// ---- Site: no need to edit below ----
+const $ = (selector) => document.querySelector(selector);
+const esc = (text) => String(text ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const find = (id) => OPTIONS.find((option) => option.id === id);
+const short = (option) => (option.id === "today" ? "Today" : option.id.toUpperCase());
+const label = (option) => (option.id === "today" ? "Today" : `${option.id.toUpperCase()} · ${option.name}`);
+const pickLabel = (option) => (option.id === "today" ? "Keep today's design" : `Pick ${label(option)}`);
+const motion = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+const store = {
+  key: `z-stack-ui-demo:${DEMO.slug}`,
+  get(name) { try { return JSON.parse(localStorage.getItem(`${this.key}:${name}`)); } catch { return null; } },
+  set(name, value) { try { localStorage.setItem(`${this.key}:${name}`, JSON.stringify(value)); } catch { /* storage blocked: the copied line still carries the pick */ } },
+};
+async function copy(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
+}
+
+const LEFT = (find("today") || OPTIONS[0]).id;
+const view = {
+  name: "all", theme: "dark", mode: "side", reveal: 50,
+  option: OPTIONS[0].id,
+  left: LEFT,
+  right: (OPTIONS.find((o) => o.recommended && o.id !== LEFT) || OPTIONS.find((o) => o.id !== LEFT)).id,
+  pick: (OPTIONS.find((o) => o.recommended) || OPTIONS.find((o) => o.id !== "today")).id,
+  linked: true, scenario: Object.keys(SCENARIOS)[0] || null, audit: false,
+};
+
+// ---- Interaction kit ----
+const KIT = "[data-act],[data-toggle],[data-set],[data-bind],[data-input],[data-busy],[data-toast],[data-static]";
+const CONTROL = "button, a[href], input, select, textarea, summary, [role=button], [role=switch], [role=tab], [role=menuitem], [role=checkbox], [role=radio], [role=option], [tabindex]";
+const NATIVE = "button, a, input, select, textarea, summary";
+const BUSY_MS = 900;
+const TOAST_MS = 1800;
+const clone = (value) => { try { return structuredClone(value); } catch { return JSON.parse(JSON.stringify(value)); } };
+const getPath = (object, path) => path.split(".").reduce((node, key) => (node == null ? undefined : node[key]), object);
+function setPath(object, path, value) {
+  const keys = path.split(".");
+  const last = keys.pop();
+  const parent = keys.reduce((node, key) => (node[key] && typeof node[key] === "object" ? node[key] : (node[key] = {})), object);
+  parent[last] = value;
+}
+const parseValue = (text) => (text === "" || text === "null" ? null : text === "true" ? true : text === "false" ? false : text);
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// Linked: every design reads `shared`. Separate: each window gets its own copy, made on first use.
+const START = clone(state);
+const shared = state;
+const own = new Map();
+function stateFor(win) {
+  if (view.linked) return shared;
+  const key = `${win.dataset.slot}:${win.dataset.option}`;
+  if (!own.has(key)) own.set(key, clone(shared));
+  return own.get(key);
+}
+function within(win, fn) {
+  const outer = state;
+  state = stateFor(win);
+  try { return fn(); } finally { state = outer; }
+}
+
+// Update a window in place, so CSS transitions run and scroll, focus and typing survive a re-render.
+function morph(target, html) {
+  const next = document.createElement("template");
+  next.innerHTML = html;
+  patchChildren(target, next.content);
+}
+function patchChildren(parent, source) {
+  const before = [...parent.childNodes];
+  const after = [...source.childNodes];
+  after.forEach((node, i) => (before[i] ? patchNode(before[i], node) : parent.appendChild(node)));
+  before.slice(after.length).forEach((node) => node.remove());
+}
+function patchNode(current, next) {
+  if (current.nodeType !== next.nodeType || current.nodeName !== next.nodeName) return current.replaceWith(next);
+  if (current.nodeType !== Node.ELEMENT_NODE) {
+    if (current.nodeValue !== next.nodeValue) current.nodeValue = next.nodeValue;
+    return;
+  }
+  [...current.attributes].forEach(({ name }) => { if (!next.hasAttribute(name)) current.removeAttribute(name); });
+  [...next.attributes].forEach(({ name, value }) => { if (current.getAttribute(name) !== value) current.setAttribute(name, value); });
+  if (current.tagName !== "TEXTAREA") patchChildren(current, next);
+  syncFormValue(current, next);
+}
+function syncFormValue(current, next) {
+  if (current === document.activeElement) return;
+  if (current.tagName === "INPUT") {
+    if (current.type === "checkbox" || current.type === "radio") current.checked = next.hasAttribute("checked");
+    else if (current.value !== (next.getAttribute("value") ?? "")) current.value = next.getAttribute("value") ?? "";
+  } else if (current.tagName === "TEXTAREA") {
+    if (current.value !== next.textContent) current.value = next.textContent;
+  } else if (current.tagName === "SELECT") {
+    const chosen = [...current.options].findIndex((option) => option.hasAttribute("selected"));
+    if (chosen >= 0) current.selectedIndex = chosen;
+  }
+}
+
+function runKit(el, win, event) {
+  const data = el.dataset;
+  within(win, () => {
+    if (data.set) {
+      data.set.split(";").forEach((pair) => {
+        const at = pair.indexOf("=");
+        if (at > 0) setPath(state, pair.slice(0, at).trim(), parseValue(pair.slice(at + 1).trim()));
+      });
+    }
+    if (data.toggle) setPath(state, data.toggle, !getPath(state, data.toggle));
+    if (data.act) {
+      const handler = ACTIONS[data.act];
+      if (handler) handler(el, event);
+      else console.warn(`ui-demo: no ACTIONS.${data.act}`);
+    }
+  });
+  paint();
+  if (data.busy) return busy(win, data.busy, data.toast);
+  if (data.toast) toast(win, data.toast);
+}
+
+async function busy(win, path, message) {
+  within(win, () => setPath(state, path, "busy"));
+  paint();
+  await sleep(BUSY_MS);
+  within(win, () => setPath(state, path, "done"));
+  paint();
+  if (message) toast(win, message);
+}
+
+const toastTimers = new WeakMap();
+function toast(win, message) {
+  const host = win.parentElement;
+  let el = host.querySelector(":scope > .demo-toast");
+  if (!el) {
+    el = document.createElement("div");
+    el.className = "demo-toast";
+    el.setAttribute("role", "status");
+    host.appendChild(el);
+  }
+  el.textContent = message;
+  el.classList.remove("show");
+  void el.offsetWidth;
+  el.classList.add("show");
+  clearTimeout(toastTimers.get(el));
+  toastTimers.set(el, setTimeout(() => el.classList.remove("show"), TOAST_MS));
+}
+
+function dismiss() {
+  const close = (s) => {
+    const open = Boolean(s.menu || s.dialog);
+    if (s.menu) s.menu = null;
+    if (s.dialog) s.dialog = null;
+    return open;
+  };
+  let changed = close(shared);
+  own.forEach((s) => { changed = close(s) || changed; });
+  if (changed) paint();
+}
+
+function clickInWindow(event, win) {
+  if (event.target.closest("a[href]")) event.preventDefault();
+  const el = event.target.closest(KIT);
+  if (el && win.contains(el)) {
+    const data = el.dataset;
+    if (data.set || data.toggle || data.act || data.busy || data.toast) runKit(el, win, event);
+    return;
+  }
+  if (within(win, () => state.menu)) {
+    within(win, () => { state.menu = null; });
+    paint();
+  }
+}
+
+// Controls that look clickable but do nothing: every one is a dead end in a prototype.
+function audit(mark) {
+  const dead = [];
+  document.querySelectorAll("#view .demo-dead").forEach((el) => el.classList.remove("demo-dead"));
+  document.querySelectorAll("#view .win").forEach((win) => {
+    win.querySelectorAll("*").forEach((el) => {
+      const pointer = getComputedStyle(el).cursor === "pointer" && getComputedStyle(el.parentElement).cursor !== "pointer";
+      if (!el.matches(CONTROL) && !pointer) return;
+      const wired = el.closest(KIT);
+      if (wired && win.contains(wired)) return;
+      const what = (el.getAttribute("aria-label") || el.textContent || el.tagName.toLowerCase()).trim().replace(/\s+/g, " ").slice(0, 48);
+      dead.push({ design: win.dataset.option, what });
+      if (mark) el.classList.add("demo-dead");
+    });
+  });
+  return dead;
+}
+function showAudit() {
+  const dead = audit(true);
+  const badge = $("#audit");
+  badge.hidden = false;
+  badge.dataset.ok = String(dead.length === 0);
+  badge.textContent = dead.length ? `${dead.length} dead ${dead.length === 1 ? "control" : "controls"}` : "Every control works";
+  badge.title = dead.map((d) => `${d.design.toUpperCase()}: ${d.what}`).join("\n");
+}
+window.uiDemo = { audit: () => audit(false) };
+
+function renderScenarios() {
+  const names = Object.keys(SCENARIOS);
+  $("#scenarios").hidden = !names.length;
+  $("#scenarios").innerHTML = names.map((name) =>
+    `<button type="button" data-scenario="${esc(name)}" aria-pressed="${name === view.scenario}">${esc(name)}</button>`).join("");
+}
+function applyScenario(name) {
+  view.scenario = name in SCENARIOS ? name : null;
+  const base = Object.assign(clone(START), clone(view.scenario ? SCENARIOS[view.scenario] : {}));
+  Object.keys(shared).forEach((key) => delete shared[key]);
+  Object.assign(shared, base);
+  own.clear();
+  renderScenarios();
+  paint();
+  syncUrl();
+}
+function setLinked(on) {
+  view.linked = on;
+  own.clear();
+  document.querySelectorAll("[data-linked]").forEach((button) => button.setAttribute("aria-pressed", String((button.dataset.linked === "on") === on)));
+  paint();
+  syncUrl();
+}
+
+// Pieces
+const stage = (id, slot) =>
+  `<div class="stage" data-stage><div class="scaler"><div class="win" data-option="${id}" data-slot="${slot}"></div></div></div>`;
+const pickButton = (option) => `<button type="button" class="ghost" data-pick="${option.id}">${esc(pickLabel(option))}</button>`;
+function head(option) {
+  return `<header class="card-head"><span class="letter">${short(option)}</span><h2>${esc(option.name)}</h2>${
+    option.recommended ? '<span class="chip accent">Recommended</span>' : ""}${view.name === "focus" ? "" :
+    `<button type="button" class="ghost tiny" data-try="${option.id}" aria-label="Try ${esc(label(option))} full size">Full size</button>`}</header>`;
+}
+function about(option) {
+  const today = option.id === "today";
+  const points = option.points.length
+    ? option.points.map((point) => `<li>${esc(point)}</li>`).join("")
+    : today ? "" : '<li class="missing">Add 2 or 3 trade-offs in OPTIONS</li>';
+  const cost = option.cost ? esc(option.cost) : '<span class="missing">Add the cost to build in OPTIONS</span>';
+  return `<p class="idea">${esc(option.idea)}</p>${points ? `<ul class="points">${points}</ul>` : ""}<p class="cost">${cost}</p>`;
+}
+function card(option, slot, withStage = true) {
+  return `<article class="card${option.recommended ? " rec" : ""}"${option.id === "today" ? " data-today" : ""}
+    id="card-${slot}-${option.id}" aria-label="${esc(label(option))}">${head(option)}${withStage ? stage(option.id, slot) : ""}${
+    about(option)}${pickButton(option)}</article>`;
+}
+
+function traits() {
+  const keys = [...new Set(OPTIONS.flatMap((option) => Object.keys(option.traits || {})))];
+  const title = '<h2 id="traits-title">How they differ</h2>';
+  if (!keys.length) {
+    return `<section class="traits" aria-labelledby="traits-title">${title}<p class="missing">Add 3 to 5 traits to every option in OPTIONS, with the same keys.</p></section>`;
+  }
+  const today = find("today");
+  const value = (option, key) => (option.traits && option.traits[key]) || "";
+  const rows = keys.map((key) => {
+    const values = OPTIONS.map((option) => value(option, key));
+    const same = values.every((v) => v === values[0]);
+    const cells = OPTIONS.map((option, i) => {
+      const changed = today && option !== today && !same && values[i] !== value(today, key);
+      return `<td${changed ? ' class="changed"' : ""}>${values[i] ? esc(values[i]) : '<span class="missing">Not filled</span>'}</td>`;
+    }).join("");
+    return `<tr${same ? ' class="same"' : ""}><th scope="row">${esc(key)}</th>${cells}</tr>`;
+  }).join("");
+  const legend = today
+    ? '<p class="legend"><span class="dot"></span>differs from today · grey rows are the same in every design</p>'
+    : '<p class="legend">Grey rows are the same in every design.</p>';
+  return `<section class="traits" aria-labelledby="traits-title">${title}<div class="table-scroll"><table>
+    <thead><tr><th scope="col"><span class="sr">Question</span></th>${OPTIONS.map((o) => `<th scope="col">${esc(label(o))}</th>`).join("")}</tr></thead>
+    <tbody>${rows}</tbody></table></div>${legend}</section>`;
+}
+
+// Views
+function buildAll() {
+  const cols = OPTIONS.length <= 3 ? OPTIONS.length : 2;
+  return `<div class="grid" style="--cols:${cols}">${OPTIONS.map((option) => card(option, "all")).join("")}</div>${traits()}`;
+}
+
+function buildCompare() {
+  const side = (name) => `<div class="side-pick"><span>${name}</span><div class="seg" role="group" aria-label="${name} design">${
+    OPTIONS.map((o) => `<button type="button" data-side="${name.toLowerCase()}" data-id="${o.id}" aria-pressed="${view[name.toLowerCase()] === o.id}">${esc(short(o))}</button>`).join("")}</div></div>`;
+  const modes = `<div class="seg" role="group" aria-label="Compare as">${[["side", "Side by side"], ["slide", "Slider"]].map(([mode, text]) =>
+    `<button type="button" data-mode="${mode}" aria-pressed="${view.mode === mode}">${text}</button>`).join("")}</div>`;
+  const left = find(view.left);
+  const right = find(view.right);
+  const body = view.mode === "slide"
+    ? `<div class="card"><div class="stage slide" data-stage>
+        <div class="scaler"><div class="win" data-option="${left.id}" data-slot="under"></div></div>
+        <div class="scaler over" style="clip-path: inset(0 0 0 ${view.reveal}%)"><div class="win" data-option="${right.id}" data-slot="over"></div></div>
+        <span class="tag-l">${esc(label(left))}</span><span class="tag-r">${esc(label(right))}</span></div>
+        <input type="range" class="reveal" min="0" max="100" value="${view.reveal}" aria-label="Drag to reveal ${esc(label(right))}"></div>
+      <div class="pair">${card(left, "left", false)}${card(right, "right", false)}</div>`
+    : `<div class="pair">${card(left, "left")}${card(right, "right")}</div>`;
+  return `<div class="compare"><div class="compare-ctl">${side("Left")}${side("Right")}${modes}</div>${body}</div>`;
+}
+
+function buildFocus() {
+  const option = find(view.option);
+  const switcher = `<div class="seg" role="group" aria-label="Design">${OPTIONS.map((o, i) =>
+    `<button type="button" data-opt="${o.id}" aria-pressed="${o.id === option.id}" aria-keyshortcuts="${i + 1}">${
+      o.recommended ? '<span class="rec" aria-label="Recommended"></span>' : ""}${esc(label(o))}</button>`).join("")}</div>`;
+  return `<div class="focus">${switcher}${card(option, "focus", false)}${stage(option.id, "focus")}</div>`;
+}
+
+// Drawing
+function fitStage(element) {
+  const scale = Math.min(1, element.clientWidth / DEMO.size.w);
+  element.querySelectorAll(".scaler").forEach((scaler) => { scaler.style.transform = `scale(${scale})`; });
+  element.style.height = `${DEMO.size.h * scale}px`;
+}
+const sizer = new ResizeObserver((entries) => entries.forEach((entry) => fitStage(entry.target)));
+
+function paint() {
+  document.querySelectorAll("#view .win[data-option]").forEach((win) =>
+    within(win, () => morph(win, RENDER[win.dataset.option]())));
+  if (view.audit) showAudit();
+}
+
+function build() {
+  sizer.disconnect();
+  $("#view").innerHTML = { all: buildAll, compare: buildCompare, focus: buildFocus }[view.name]();
+  document.querySelectorAll("[data-view]").forEach((button) => button.setAttribute("aria-pressed", button.dataset.view === view.name));
+  document.querySelectorAll("#view [data-stage]").forEach((element) => { fitStage(element); sizer.observe(element); });
+  paint();
+  renderPickOptions();
+  syncUrl();
+}
+
+function go(patch) {
+  Object.assign(view, patch);
+  build();
+}
+
+function setTheme(theme) {
+  view.theme = DEMO.themes.includes(theme) ? theme : DEMO.themes[0];
+  document.documentElement.dataset.theme = view.theme;
+  document.querySelectorAll("[data-theme-btn]").forEach((button) => button.setAttribute("aria-pressed", button.dataset.themeBtn === view.theme));
+  paint();
+  syncUrl();
+}
+
+function syncUrl() {
+  try {
+    const url = new URL(location.href);
+    const params = {
+      view: view.name,
+      theme: DEMO.themes.length > 1 ? view.theme : null,
+      option: view.name === "focus" ? view.option : null,
+      left: view.name === "compare" ? view.left : null,
+      right: view.name === "compare" ? view.right : null,
+      mode: view.name === "compare" ? view.mode : null,
+      scenario: view.scenario,
+      linked: view.linked ? null : "0",
+      audit: view.audit ? "1" : null,
+    };
+    Object.entries(params).forEach(([key, value]) => (value ? url.searchParams.set(key, value) : url.searchParams.delete(key)));
+    history.replaceState(null, "", url);
+  } catch { /* sandboxed frame: the URL just doesn't follow along */ }
+}
+
+// Picks
+function renderPickOptions() {
+  $("#pick-options").innerHTML = OPTIONS.map((o) =>
+    `<button type="button" role="radio" data-pick-opt="${o.id}" aria-checked="${o.id === view.pick}">${esc(short(o))}</button>`).join("");
+  $("#pick-go").textContent = pickLabel(find(view.pick));
+}
+
+function choose(id, jump) {
+  if (!find(id)) return;
+  view.pick = id;
+  renderPickOptions();
+  if (!jump) return;
+  $("#pick").scrollIntoView({ block: "start", behavior: motion() });
+  $("#pick-reason").focus({ preventScroll: true });
+}
+
+async function renderPicks() {
+  let picks = [];
+  try { picks = await CHOICE.list(); } catch (error) { $("#pick-status").textContent = `Couldn't load picks: ${error.message}`; }
+  const counts = OPTIONS.map((option) => [option, picks.filter((pick) => pick.option === option.id).length]).filter(([, n]) => n);
+  const summary = counts.map(([option, n]) => `<li><b>${esc(label(option))}</b><span>${n} ${n === 1 ? "pick" : "picks"}</span></li>`);
+  const reasons = picks.filter((pick) => pick.reason).map((pick) =>
+    `<li><b>${esc(pick.who || "Someone")}</b><span>${esc(pick.label)}: ${esc(pick.reason)}</span></li>`);
+  $("#pick-list").innerHTML = summary.concat(reasons).join("");
+}
+
+$("#pick-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const option = find(view.pick);
+  const pick = { option: option.id, label: label(option), reason: $("#pick-reason").value.trim(), at: new Date().toISOString() };
+  try { $("#pick-status").textContent = await CHOICE.submit(pick); } catch (error) { $("#pick-status").textContent = `Pick not saved: ${error.message}`; }
+  renderPicks();
+});
+
+// Input
+document.addEventListener("click", (event) => {
+  const win = event.target.closest("#view .win");
+  if (win) return clickInWindow(event, win);
+  const el = event.target.closest("[data-view],[data-theme-btn],[data-opt],[data-side],[data-mode],[data-pick],[data-pick-opt],[data-try],[data-linked],[data-scenario],[data-reset]");
+  if (!el) return;
+  const data = el.dataset;
+  if (data.view) return go({ name: data.view });
+  if (data.themeBtn) return setTheme(data.themeBtn);
+  if (data.opt) return go({ option: data.opt });
+  if (data.side) return go({ [data.side]: data.id });
+  if (data.mode) return go({ mode: data.mode });
+  if (data.pick) return choose(data.pick, true);
+  if (data.pickOpt) return choose(data.pickOpt, false);
+  if (data.linked) return setLinked(data.linked === "on");
+  if (data.scenario !== undefined) return applyScenario(data.scenario);
+  if (data.reset !== undefined) return applyScenario(view.scenario);
+  if (data.try) {
+    go({ name: "focus", option: data.try });
+    $("#view").scrollIntoView({ block: "start", behavior: motion() });
+  }
+});
+document.addEventListener("submit", (event) => {
+  if (event.target.closest("#view .win")) event.preventDefault();
+});
+document.addEventListener("input", (event) => {
+  const target = event.target;
+  if (target.classList.contains("reveal")) {
+    view.reveal = Number(target.value);
+    const over = $("#view .scaler.over");
+    if (over) over.style.clipPath = `inset(0 0 0 ${view.reveal}%)`;
+    return;
+  }
+  const win = target.closest("#view .win");
+  if (!win) return;
+  if (target.dataset.bind) {
+    within(win, () => setPath(state, target.dataset.bind, target.type === "checkbox" ? target.checked : target.value));
+    return paint();
+  }
+  const handler = ACTIONS[target.dataset.input];
+  if (!handler) return;
+  within(win, () => handler(target, event));
+  paint();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") return dismiss();
+  const el = event.target instanceof Element ? event.target : null;
+  if (el && (event.key === "Enter" || event.key === " ") && el.closest("#view .win") && el.matches(KIT) && !el.matches(NATIVE)) {
+    event.preventDefault();
+    return el.click();
+  }
+  const typing = el && el.closest("input, textarea, select, [contenteditable]");
+  if (event.metaKey || event.ctrlKey || event.altKey || typing) return;
+  const option = OPTIONS[Number(event.key) - 1];
+  if (!option) return;
+  if (view.name === "focus") return go({ option: option.id });
+  if (view.name === "compare") return go({ right: option.id });
+  const target = document.getElementById(`card-all-${option.id}`);
+  if (target) target.scrollIntoView({ block: "start", behavior: motion() });
+});
+
+(function start() {
+  const params = new URLSearchParams(location.search);
+  if (["all", "compare", "focus"].includes(params.get("view"))) view.name = params.get("view");
+  if (["side", "slide"].includes(params.get("mode"))) view.mode = params.get("mode");
+  ["option", "left", "right"].forEach((key) => { if (find(params.get(key))) view[key] = params.get(key); });
+  if (params.get("scenario") in SCENARIOS) view.scenario = params.get("scenario");
+  view.audit = params.get("audit") === "1";
+  if (params.get("linked") === "0") setLinked(false);
+  const real = OPTIONS.filter((o) => o.id !== "today").length;
+  $("#meta").textContent = `${real} designs${find("today") ? " + today" : ""} · drawn at ${DEMO.size.w} × ${DEMO.size.h} · ${DEMO.date}`;
+  $("#last-key").textContent = String(OPTIONS.length);
+  $("#themes").hidden = DEMO.themes.length < 2;
+  setTheme(params.get("theme") || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"));
+  if (view.scenario) applyScenario(view.scenario);
+  renderScenarios();
+  build();
+  renderPicks();
+})();
+</script>
+</body>
+</html>
