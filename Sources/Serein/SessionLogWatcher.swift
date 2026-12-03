@@ -37,7 +37,7 @@ import SereinCore
 
   /// The session folders that exist on this Mac, from each harness's session store.
   nonisolated static func defaultRoots(home: String = NSHomeDirectory()) -> [String] {
-    existing(HarnessDriver.allCases.compactMap { $0.sessionStore?.root.replacingOccurrences(of: "~", with: home) })
+    existing(HarnessDriver.watched.compactMap { $0.sessionStore?.root.replacingOccurrences(of: "~", with: home) })
   }
   /// `folders` that exist, once each, in order.
   nonisolated static func existing(_ folders: [String]) -> [String] {

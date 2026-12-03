@@ -127,6 +127,8 @@ struct SettingsRowSwitch: View {
 /// Displays the company logo in both appearance modes.
 enum Brand: String, CaseIterable {
   case gmail, googleCalendar, slack, notion, github, composio, docker, e2b, daytona, claude, codex, gemini, cursor
+  /// Google Antigravity, whose chats Serein reads (its mark, redrawn with gradients CoreSVG can draw).
+  case antigravity
   // One-click apps (ConnectorCatalog).
   case adobe, agentmail, algolia, amplitude, apify, apollo, asana, attio, beehiiv, bitly, brex, calendly, canva
   case clickup, cloudflare, contentful, context7, deel, descript, dropbox, fathom, figma, gocardless, granola
@@ -150,6 +152,7 @@ enum Brand: String, CaseIterable {
     case .codex: return "Codex"
     case .gemini: return "Gemini"
     case .cursor: return "Cursor"
+    case .antigravity: return "Antigravity"
     default: return ConnectorCatalog.byID(rawValue)?.name ?? rawValue.capitalized
     }
   }

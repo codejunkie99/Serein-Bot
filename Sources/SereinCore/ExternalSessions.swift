@@ -81,9 +81,10 @@ public enum HarnessProcessDiscovery {
     let path = process.executable
     let name = URL(fileURLWithPath: path).lastPathComponent
     let args = process.arguments
-    if args.dropFirst().contains(where: { ["--version", "-V", "--help", "-h", "login", "logout", "completion", "generate-json-schema", "--list-models", "models", "auth", "mcp", "exec-server", "sandbox", "sandbox-helper"].contains($0) }) {
+    if args.dropFirst().contains(where: { ["--version", "-V", "--help", "-h", "login", "logout", "completion", "generate-json-schema", "--list-models", "models", "auth", "mcp", "exec-server", "sandbox", "sandbox-helper", "agentapi"].contains($0) }) {
       return nil
     }
+    if isAntigravityServer(path) { return .antigravity }
     if let configured = executables.first(where: {
       URL(fileURLWithPath: $0.value).resolvingSymlinksInPath().path == path
     }) {
@@ -111,6 +112,12 @@ public enum HarnessProcessDiscovery {
     return nil
   }
 
+  /// Antigravity's agent server, which its app starts and which runs every chat. Its `agentapi`
+  /// helper is the same file, turned away by its subcommand above.
+  public static func isAntigravityServer(_ path: String) -> Bool {
+    path.hasSuffix("/Contents/Resources/bin/language_server") && path.contains("/Antigravity")
+  }
+
   /// libproc runs in the desktop host. Nothing is sent to a harness and no CLI is launched.
   public static func snapshot(executables: [HarnessDriver: String] = [:], home: String = NSHomeDirectory()) -> [HarnessProcess] {
     let capacity = min(32_768, max(1024, Int(proc_listallpids(nil, 0)) + 256))
@@ -134,7 +141,7 @@ public enum HarnessProcessDiscovery {
       let name = URL(fileURLWithPath: executable).lastPathComponent
       // Read argv only for plausible harnesses/interpreters, and retain only launcher metadata.
       guard HarnessDriver.allCases.contains(where: { $0.binaries.contains(name) })
-        || ["node", "bun"].contains(name)
+        || ["node", "bun"].contains(name) || (name == "language_server" && isAntigravityServer(executable))
         || installed.contains(executable) else { continue }
       var process = HarnessProcess(pid: pid, parent: Int32(info.pbi_ppid), executable: executable,
                                    arguments: argumentPrefix(pid), startedAt: Date(timeIntervalSince1970: Double(info.pbi_start_tvsec)))
@@ -180,7 +187,7 @@ public enum HarnessProcessDiscovery {
     }
     // Keep launcher/subcommand identifiers only. Positional prompts and environment values
     // from the kernel buffer are discarded here, before creating an observation.
-    let commands = Set(["app-server", "exec-server", "sandbox", "sandbox-helper", "exec", "serve", "acp", "login", "logout", "completion", "generate-json-schema", "--list-models", "models", "auth", "mcp",
+    let commands = Set(["app-server", "exec-server", "sandbox", "sandbox-helper", "exec", "serve", "acp", "agentapi", "login", "logout", "completion", "generate-json-schema", "--list-models", "models", "auth", "mcp",
                         "--version", "-V", "--help", "-h"])
     return result.enumerated().compactMap { index, value in
       if index == 0 || commands.contains(value) { return value }
@@ -432,6 +439,34 @@ public struct ExternalSessionReader {
     return state
   }
 
+  /// Antigravity's working chats, from its chat index (read only): a chat is working while its run
+  /// is (`RUNNING`, `BUSY`, `CANCELING`) or while a helper chat it started is. Idle chats are not
+  /// listed: the app keeps every chat open, so an open chat says nothing. Antigravity has no
+  /// status for a question waiting on the person.
+  public static func antigravitySessions(_ process: HarnessProcess, home: String) -> [ExternalSession] {
+    let db = roots(home: home).antigravityDB
+    let rows = SQLiteRows.read(db, """
+      SELECT c.conversation_id, c.workspace_uris, c.title, c.preview, CAST(strftime('%s', c.last_modified_time) AS INTEGER)
+      FROM conversation_summaries c
+      WHERE c.parent_conversation_id = '' AND NOT c.killed AND (c.status IN (\(antigravityWorking))
+        OR EXISTS (SELECT 1 FROM conversation_summaries h
+                   WHERE h.parent_conversation_id = c.conversation_id AND NOT h.killed AND h.status IN (\(antigravityWorking))))
+      """) ?? []
+    return rows.compactMap { row in
+      guard let id = row[0], !id.isEmpty else { return nil }
+      let cwd = SessionHistory.antigravityFolder(row[1])
+      var session = ExternalSession(
+        id: "\(HarnessDriver.antigravity.rawValue):\(id)", driver: .antigravity,
+        title: SessionHistory.clean(row[2]) ?? SessionHistory.clean(row[3])
+          ?? cwd.map { URL(fileURLWithPath: $0).lastPathComponent } ?? HarnessDriver.antigravity.displayName,
+        cwd: cwd, state: .running,
+        updatedAt: (Double(row[4] ?? "")).map { Date(timeIntervalSince1970: $0) } ?? process.startedAt, pid: process.pid)
+      session.log = db + "-wal"
+      return session
+    }
+  }
+  static let antigravityWorking = "'CASCADE_RUN_STATUS_RUNNING', 'CASCADE_RUN_STATUS_BUSY', 'CASCADE_RUN_STATUS_CANCELING'"
+
   /// OpenCode keeps its chats in a database: the newest chat of the process's folder updated since
   /// it started. Working while the last message waits for an answer (one with no completion time).
   public static func databaseSession(
@@ -556,6 +591,11 @@ public struct ExternalSessionReader {
     for process in roots.values {
       guard !Task.isCancelled else { return [] }
       guard let driver = drivers[process.pid] else { continue }
+      // One server runs every Antigravity chat: its working ones come from its database.
+      if driver == .antigravity {
+        for session in Self.antigravitySessions(process, home: home) { sessions[session.id] = session }
+        continue
+      }
       let logs = process.logs.filter { Self.allowedLog($0, driver: driver, home: home) }
       for path in logs {
         used.insert(path)

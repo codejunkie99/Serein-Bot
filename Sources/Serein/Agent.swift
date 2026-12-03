@@ -121,6 +121,9 @@ struct AgentMessage: Identifiable, Codable, Equatable {
   /// The rows of a "Sessions finished" card (`SessionFinishes`, SessionFinishesCard): turns in
   /// other apps that ended with no report to tell. Written by the host. Absent in every other message.
   var finished: [SessionFinish]? = nil
+  /// A finished turn's report as one row that opens (`FinishReport`, FinishReportRow), with its
+  /// reel inside. Written by the host. Absent in every other message and in older saved threads.
+  var report: FinishReport? = nil
 
   /// The numbered messages of the burst nearest before `end`; empty when that message was sent
   /// alone. An unanswered message above the burst is not part of it.
@@ -168,6 +171,9 @@ struct Provider: RawRepresentable, Codable, Hashable, Identifiable {
   static let claude = Provider(.claude)
   /// Every harness Serein knows, in driver order.
   static var allCases: [Provider] { HarnessDriver.allCases.map(Provider.init) }
+  /// Every app whose chats the Agents and Projects lists show: also Antigravity, which Serein reads
+  /// but never runs.
+  static var listed: [Provider] { HarnessDriver.watched.map(Provider.init) }
   var id: String { rawValue }
   var driver: HarnessDriver? { HarnessDriver(instanceID: rawValue) }
   var binary: String { driver?.binaries.first ?? rawValue }
@@ -1377,7 +1383,7 @@ enum TaskMode: String, Codable, CaseIterable, Identifiable {
   }
 
   func postNotice(_ text: String, into threadID: String, waitingSession: String? = nil, images: [String]? = nil,
-                  about session: String? = nil, reel: ReportReel? = nil, id: String? = nil) -> Bool? {
+                  about session: String? = nil, reel: ReportReel? = nil, report: FinishReport? = nil, id: String? = nil) -> Bool? {
     guard let browser else { return false }
     guard hub.run(for: threadID) == nil else { return false }
     let selected = threadID == conversationID
@@ -1395,6 +1401,7 @@ enum TaskMode: String, Codable, CaseIterable, Identifiable {
     message.images = images
     message.aboutSession = session
     message.reel = reel
+    message.report = report
     // A newer update from the same session replaces the one still at the end of the chat, so a
     // session working in a loop is one line that stays current, not a stack of them.
     func replaces(_ list: [AgentMessage]) -> Bool {

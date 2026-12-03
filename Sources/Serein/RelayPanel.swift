@@ -2054,7 +2054,9 @@ struct RelayPanelView: View {
   @ViewBuilder private var aboveComposer: some View {
     DeviceConnectCardSlot(threadID: relay.threadID)
     RelaySwarmStatusStrip(relay: relay, showInbox: $showNeedsYouQueue)
-    DecisionCardView(relay: relay) { focused = true }
+    // Same column as the message bar below it (both pad 16 inside it), so the card and the bar
+    // share one width in full; floating and beside already span the same panel.
+    DecisionCardView(relay: relay) { focused = true }.modifier(FullComposerCard(full: full, p: p))
     // Serein's own task working in a Mac app in the background, with Stop.
     MacBackgroundLine(thread: relay.threadID, full: full)
     // One bar, with no rule above it in the window (full or beside); the floating panel keeps
@@ -3458,6 +3460,8 @@ private struct RelayMessages: View {
     if RelayAutomatic.hidesReply(message, after: earlier) { return "" }
     // A "Sessions finished" card is its rows; its words are for copying and search.
     if message.notice == true, message.finished != nil { return "" }
+    // A report drawn as its row (`FinishReportRow`); its words are for copying and search.
+    if message.notice == true, message.report != nil { return "" }
     if message.notice == true, message.aboutSession != nil { return SessionReport.display(message.text) }
     let parsed: QuickReplies.Parsed = QuickReplies.parse(message.text)
     let words: String = ideas(message, after: earlier).isEmpty ? parsed.text : RelayProactive.withoutIdeas(parsed.text)
@@ -3743,7 +3747,10 @@ private struct RelayMessages: View {
     }
     // A report's reel: a session's lines, tests and what it made, or yesterday's under the brief.
     // No Listen: the figures say it at a glance.
-    if let reel = message.reel {
+    // A finished session's report is one row that opens to the rest, its reel inside.
+    if message.notice == true, let report = message.report {
+      FinishReportRow(report: report, reel: message.reel, agent: relay?.agent)
+    } else if let reel = message.reel {
       ReportReelCard(reel: reel)
     }
     // Turns in other apps that ended with nothing to report: one row each (`SessionFinishesCard`).

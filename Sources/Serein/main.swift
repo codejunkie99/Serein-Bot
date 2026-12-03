@@ -141,7 +141,10 @@ import SwiftUI
         FileHandle.standardError.write(Data("Serein UI preview: \(error.localizedDescription)\n".utf8))
         exit(2)
       }
-      if RelayOrchestrator.previewSeeded { RelayController.shared?.relay.previewSeed() }
+      if RelayOrchestrator.previewSeeded {
+        RelayController.shared?.relay.previewSeed()
+        RelayController.shared?.relay.previewAnswerable()
+      }
       RelayController.shared?.relay.previewTeam()
       // Held messages (no AI app, offline, written long ago), the ⌥Space bar, and the connect sheet.
       RelayController.shared?.relay.previewHeld()
@@ -1283,8 +1286,9 @@ if CommandLine.arguments.contains("--verify-external-sessions") {
   MainActor.assumeIsolated {
     app.setActivationPolicy(.prohibited)
     checkExternalSessionDisplay()
+    checkAntigravitySessions()
   }
-  FileHandle.standardOutput.write(Data("PASS: external session counts, project markers, completion cleanup and read-only display\n".utf8))
+  FileHandle.standardOutput.write(Data("PASS: external session counts, project markers, completion cleanup and read-only display; Antigravity's past and working chats\n".utf8))
   exit(0)
 }
 if CommandLine.arguments.contains("--verify-tab-drag") {

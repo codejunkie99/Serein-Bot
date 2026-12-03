@@ -7,6 +7,13 @@ import SereinCore
   static var responderForChecks: ((String) async throws -> String)?
   #endif
   static func explain(_ evidence: CompletionExplanation.Evidence, app: String, folder: String?, agent: AgentModel?) async -> String? {
+    guard let parts = await explained(evidence, app: app, folder: folder, agent: agent) else { return nil }
+    return parts.map(\.text) ?? ""
+  }
+  /// The explanation in its parts; `.some(nil)` when the turn has nothing to tell (notify false).
+  static func explained(_ evidence: CompletionExplanation.Evidence, app: String, folder: String?, agent: AgentModel?) async
+    -> CompletionExplanation.Parts??
+  {
     let prompt = CompletionExplanation.prompt(evidence)
     let raw: String
     do {
@@ -21,7 +28,7 @@ import SereinCore
       #endif
     } catch { return nil }
     guard !Task.isCancelled, let result = CompletionExplanation.parse(raw, evidence: evidence) else { return nil }
-    return CompletionExplanation.text(result, evidence: evidence, app: app, folder: folder)
+    return .some(CompletionExplanation.parts(result, evidence: evidence, app: app, folder: folder))
   }
   private static func request(_ prompt: String, agent: AgentModel?) async throws -> String {
     guard let agent, let executable = agent.helperExecutable else { throw SereinError.invalid("No explanation model is available.") }

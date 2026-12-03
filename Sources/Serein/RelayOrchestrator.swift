@@ -103,7 +103,8 @@ import SereinCore
     var aboutSerein = false
     /// A person step's card (PersonStep): it holds no call, and it moves with its task (R12).
     var personStep = false
-    let answer: (ApprovalGate.HumanAnswer) -> Void
+    /// Settable only so a preview's synthetic cards can close when answered (`previewAnswerable`).
+    var answer: (ApprovalGate.HumanAnswer) -> Void
   }
   /// The team a proposal card holds, which Change… may edit before the card is answered; the
   /// roster it was shown for, so the answer still holds only for that roster.
@@ -654,7 +655,7 @@ import SereinCore
          "--ui-serein-busy", "--ui-serein-stop-reply", "--ui-serein-notify-card", "--ui-serein-task-cards",
          "--ui-serein-toast", "--ui-serein-direct-needs", "--ui-serein-stop-idle", "--ui-serein-bar-reply", "--ui-hint",
          "--ui-serein-bar-approval", "--ui-serein-waiting", "--ui-serein-offline", "--ui-agents-schedules", "--ui-automations", "--ui-waiting",
-         "--ui-serein-automatic", "--ui-question", "--ui-ideas", "--ui-session-status", "--ui-session-report", "--ui-chat-top", "--ui-serein-reply",
+         "--ui-serein-automatic", "--ui-question", "--ui-ideas", "--ui-session-status", "--ui-session-report", "--ui-finish-rows", "--ui-chat-top", "--ui-serein-reply",
          "--ui-decision-dock", "--ui-mac-access-card"]
       .contains { CommandLine.arguments.contains($0) } || previewSide)
   /// The `serein-side` preview: a page with Serein beside it, on a chat already under way.
@@ -5755,6 +5756,49 @@ extension RelayOrchestrator {
       }
       thread.messages += [report]
     }
+    if CommandLine.arguments.contains("--ui-finish-rows") {
+      // `--ui-finish-rows [open]`: three finished sessions as rows (`FinishReportRow`), synthetic:
+      // one with notes, one clean, one whose tests failed; `open` opens the first.
+      func row(_ id: String, _ title: String, minutes: Double, ago: Double, added: Int, removed: Int, files: Int,
+               tests: ReportReel.Tests, outcome: String, notes: [String]) -> AgentMessage {
+        var reel = ReportReel(title: "Claude Code in garden-sim")
+        reel.files = [.init(path: "native/gs/bark_scene.rs", added: added / 2, removed: removed / 3),
+                      .init(path: "native/gs/src/leaf.rs", added: added / 4, removed: removed / 5),
+                      .init(path: "native/gs/canopy.wgsl", added: added / 8, removed: removed / 6)]
+        reel.filesTotal = files; reel.added = added; reel.removed = removed; reel.tests = tests; reel.minutes = Int(minutes)
+        let source = "From Claude Code · garden-sim. Based on its report; not independently verified."
+        let parts = CompletionExplanation.Parts(outcome: outcome, notes: notes, source: source)
+        var message = AgentMessage(role: "assistant", text: parts.text, notice: true)
+        message.aboutSession = "Claude Code|garden-sim"
+        message.reel = reel
+        message.report = FinishReport(finish: SessionFinish(id: id, sessionID: "claude:preview-" + id, app: "Claude Code", title: title,
+          folder: "garden-sim", minutes: minutes, endedAt: now.addingTimeInterval(-ago * 60)), outcome: outcome, notes: notes, source: source)
+        return message
+      }
+      thread.messages += [
+        row("f1", "Oak bark and leaf texture pass", minutes: 15, ago: 23, added: 4812, removed: 903, files: 38, tests: .passed,
+          outcome: "The oak prototype in ~/Code/garden/oak-pass is partway done: two rounds of renders are saved as contact sheets in hero/out-r1 and hero/out-r2, and the current step lines up where each leaf texture's stem ends.",
+          notes: ["It isn't finished, so there's no final look to review yet.",
+                  "Three early steps failed because the disk was running low. Cached files were cleared after you agreed, and the failed Python step was re-run without error."]),
+        row("f2", "Fix flaky wind sway test", minutes: 6, ago: 14, added: 42, removed: 17, files: 2, tests: .passed,
+          outcome: "The wind sway test now waits for the first frame before measuring, and it passed 50 runs in a row.", notes: []),
+        row("f3", "Migrate save files to v3", minutes: 22, ago: 1, added: 610, removed: 288, files: 9, tests: .failed,
+          outcome: "Saves now write the v3 layout, but old v2 saves don't load yet.",
+          notes: ["Two loader tests fail on v2 fixtures; it stopped there and asked whether to keep a v2 reader."]),
+      ]
+      // Finishes with nothing to report: one line each, Antigravity's and Codex's marks.
+      let quiet = [
+        SessionFinish(id: "q1", sessionID: "antigravity:preview-1", app: "Antigravity", title: nil, folder: "path_tracing_explanation",
+          minutes: 2, endedAt: now.addingTimeInterval(-6 * 60)),
+        SessionFinish(id: "q2", sessionID: "codex:preview-2", app: "Codex", title: "Tidy the shader cache", folder: "garden-sim",
+          minutes: 4, endedAt: now.addingTimeInterval(-3 * 60)),
+      ]
+      var card = AgentMessage(role: "assistant", text: SessionFinishes.text(quiet), notice: true)
+      card.finished = quiet
+      thread.messages.append(card)
+      let after = CommandLine.arguments.drop(while: { $0 != "--ui-finish-rows" }).dropFirst().first
+      if after == "open" { FinishReportFolds.shared.setForPreview(["f1"]) }
+    }
     if CommandLine.arguments.contains("--ui-ideas") {
       // `--ui-ideas`: a check-in that brought two ideas, waiting in the chat and in Activity.
       let reply = "Two things from this morning.\nIDEA: Draft a reply to Maya about the 4 pm review | Mail: Maya, 9:12 AM\nIDEA: Move the dentist reminder to Friday | Reminders"
@@ -6040,6 +6084,19 @@ extension RelayOrchestrator {
   /// denied while Calendar is closed (`--ui-serein-approval-remembered`), the Start-task card that
   /// may edit or only reads (`--ui-serein-start-card edits|read`), and the consent card
   /// (`--ui-serein-consent`). Only in memory.
+  /// A preview's approval cards are synthetic and hold no call, but answering one still does
+  /// what a real card does: it closes, the next one shows, the last closes the dock, and the
+  /// chat keeps its "You allowed this" line. Nothing runs either way.
+  func previewAnswerable() {
+    for index in approvals.indices {
+      let id = approvals[index].id, title = approvals[index].title, thread = approvals[index].threadID
+      approvals[index].answer = { [weak self] human in
+        guard let self, approvals.contains(where: { $0.id == id }) else { return }
+        approvals.removeAll { $0.id == id }
+        answered.append(AnsweredApproval(id: id, title: title, allowed: human == .yes, at: Date(), threadID: thread))
+      }
+    }
+  }
   private func previewApprovals() {
     let arguments = CommandLine.arguments
     let source = """

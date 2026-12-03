@@ -105,7 +105,7 @@ struct ProjectChatIndex {
   /// The harnesses with chats in `projectID`, each with its count, in the harnesses' order.
   func providers(_ projectID: String) -> [(provider: Provider, count: Int)] {
     let counts = Dictionary(grouping: byProject[projectID] ?? [], by: \.provider).mapValues(\.count)
-    return Provider.allCases.compactMap { p in counts[p].map { (p, $0) } }
+    return Provider.listed.compactMap { p in counts[p].map { (p, $0) } }
   }
   /// A thread's title: its first request that is the person's own (an imported thread can start
   /// with injected instructions such as AGENTS.md), else the name of a chip sent alone, else its
@@ -171,6 +171,10 @@ struct ProjectChatIndex {
   }
   /// The session in its own CLI.
   static func resume(_ session: DiscoveredSession, agent: AgentModel) {
+    if session.provider == HarnessDriver.antigravity.rawValue {
+      openAntigravity(agent: agent)
+      return
+    }
     guard let driver = HarnessDriver(rawValue: session.provider),
       let command = HarnessCommands.resume(driver, id: session.id, file: session.file, folder: session.cwd)
     else {
@@ -183,6 +187,16 @@ struct ProjectChatIndex {
     }
     HarnessActions.shared.run(command, driver: driver)
   }
+  /// Antigravity has no command that opens one chat, and its links name none: Serein brings the
+  /// app forward, where the chat is in its list.
+  static func openAntigravity(agent: AgentModel) {
+    guard let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: antigravityBundle) else {
+      agent.error = "Antigravity is not installed."
+      return
+    }
+    NSWorkspace.shared.openApplication(at: app, configuration: NSWorkspace.OpenConfiguration())
+  }
+  static let antigravityBundle = "com.google.antigravity"
 }
 
 /// The harnesses with chats in a project, as overlapping marks with one total. A click shows or
@@ -273,7 +287,7 @@ struct ProjectChatsPanel: View {
   @State private var collapsed: Set<Provider> = []
   @Environment(\.palette) private var p
   static let shown = 8
-  var providers: [Provider] { Provider.allCases.filter { p in chats.contains { $0.provider == p } } }
+  var providers: [Provider] { Provider.listed.filter { p in chats.contains { $0.provider == p } } }
   var body: some View {
     VStack(alignment: .leading, spacing: 2) {
       ProviderChips(providers: providers, selected: $provider).padding(.bottom, 4)

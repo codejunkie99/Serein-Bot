@@ -725,8 +725,10 @@ extension AgentModel {
     case .cursor:
       // Agent transcripts only: the CLI's own store.db chats have no format Serein reads yet.
       return session.file.flatMap { $0.hasSuffix(".jsonl") ? SessionLink(driver: session.provider, nativeID: session.id, file: $0) : nil }
-    // Serein does not read Gemini CLI's store, so it lists none of its chats.
-    case .gemini:
+    // Serein does not read Gemini CLI's store, so it lists none of its chats. Antigravity's chats
+    // are listed but open in Antigravity (`ExternalApps.openAntigravity`): Serein reads only their
+    // titles, not their steps.
+    case .gemini, .antigravity:
       return nil
     }
   }

@@ -19,9 +19,9 @@ public struct SessionHistory: Codable, Equatable, Sendable {
   public private(set) var entries: [String: Entry] = [:]
   /// How the entries were read. A history saved by an older reader (nil or lower) is read again
   /// whole, so later fixes (redacted titles, Cursor folders) reach stamps that did not change.
-  /// 3: sessions of the apps Serein no longer has leave the list.
+  /// 3: sessions of the apps Serein no longer has leave the list. 4: Antigravity's chats join it.
   public private(set) var format: Int? = SessionHistory.currentFormat
-  public static let currentFormat = 3
+  public static let currentFormat = 4
   public var isCurrent: Bool { format == Self.currentFormat }
   public init() {}
   /// Fixed sessions by source (previews).
@@ -37,6 +37,8 @@ public struct SessionHistory: Codable, Equatable, Sendable {
   /// Where each harness keeps its sessions on this Mac, after the variables each CLI reads.
   public struct Roots: Equatable, Sendable {
     public var claude, codexSessions, codexHome, opencodeDB, pi, ohMyPi, grok, cursorChats, cursorProjects: String
+    /// Antigravity's index of every chat (title, folder, status); each chat's steps are beside it.
+    public var antigravityDB: String
     public init(home: String, environment: [String: String] = [:]) {
       func env(_ key: String) -> String? { environment[key].flatMap { $0.isEmpty ? nil : $0 } }
       claude = (env("CLAUDE_CONFIG_DIR") ?? home + "/.claude") + "/projects"
@@ -49,11 +51,12 @@ public struct SessionHistory: Codable, Equatable, Sendable {
       let cursor = env("CURSOR_CONFIG_DIR") ?? env("XDG_CONFIG_HOME").map { $0 + "/cursor" } ?? home + "/.cursor"
       cursorChats = cursor + "/chats"
       cursorProjects = home + "/.cursor/projects"
+      antigravityDB = home + "/.gemini/antigravity/conversation_summaries.db"
     }
     /// Folders to watch: each store's folder (a database's folder holds its log).
     public var folders: [String] {
       [claude, codexSessions, codexHome, pi, ohMyPi, grok, cursorChats, cursorProjects,
-       (opencodeDB as NSString).deletingLastPathComponent]
+       (opencodeDB as NSString).deletingLastPathComponent, (antigravityDB as NSString).deletingLastPathComponent]
     }
     /// Codex's newest thread database (`state_5.sqlite` today).
     public var codexDB: String? {
@@ -65,7 +68,7 @@ public struct SessionHistory: Codable, Equatable, Sendable {
     var real: Roots {
       var r = self
       for key in [\Roots.claude, \.codexSessions, \.codexHome, \.opencodeDB, \.pi, \.ohMyPi, \.grok,
-                  \.cursorChats, \.cursorProjects] {
+                  \.cursorChats, \.cursorProjects, \.antigravityDB] {
         let path = r[keyPath: key]
         let parent = (path as NSString).deletingLastPathComponent
         r[keyPath: key] = FileManager.default.fileExists(atPath: path)
@@ -83,6 +86,7 @@ public struct SessionHistory: Codable, Equatable, Sendable {
     }
     func database(_ db: String) -> Bool { path == db || path == db + "-wal" }
     if database(r.opencodeDB) { return (.opencode, r.opencodeDB) }
+    if database(r.antigravityDB) { return (.antigravity, r.antigravityDB) }
     if let parts = under(r.claude), parts.count == 2, path.hasSuffix(".jsonl") { return (.claude, path) }
     if let parts = under(r.codexHome), parts.count == 1 {
       let name = String(parts[0])
@@ -123,6 +127,7 @@ public struct SessionHistory: Codable, Equatable, Sendable {
       walk(r.codexSessions, depth: 4) { ($0 as NSString).lastPathComponent.hasPrefix("rollout-") && $0.hasSuffix(".jsonl") }
     }
     if fm.fileExists(atPath: r.opencodeDB) { out.append(r.opencodeDB) }
+    if fm.fileExists(atPath: r.antigravityDB) { out.append(r.antigravityDB) }
     for root in [r.pi, r.ohMyPi] { walk(root, depth: 2) { $0.hasSuffix(".jsonl") } }
     walk(r.grok, depth: 3) { $0.hasSuffix("/summary.json") && $0.split(separator: "/").count == 3 }
     walk(r.cursorChats, depth: 3) { $0.hasSuffix("/store.db") }
@@ -263,6 +268,7 @@ public struct SessionHistory: Codable, Equatable, Sendable {
     case .grok: return grok(source).map { [$0] } ?? []
     // No source: Serein does not read Gemini CLI's store (HarnessDriver.sessionStore).
     case .gemini: return []
+    case .antigravity: return antigravity(source)
     case .cursor:
       return (source.hasSuffix("store.db") ? cursorChat(source, cursor: cursor) : cursorTranscript(source, cursor: cursor))
         .map { [$0] } ?? []
@@ -334,6 +340,34 @@ public struct SessionHistory: Codable, Equatable, Sendable {
         provider: "opencode", id: id, cwd: cwd, title: clean(row[2]) ?? "OpenCode session",
         date: Date(timeIntervalSince1970: (Double(row[3] ?? "") ?? 0) / 1000))
     }
+  }
+
+  // MARK: Antigravity
+
+  /// `conversation_summaries.db`: one row per chat. Chats another chat started (its helpers, with
+  /// a parent) are left out, as are chats with no steps yet. The folder is the first workspace
+  /// (a `file://` URI); the title is Antigravity's own, else the chat's preview.
+  static func antigravity(_ db: String) -> [DiscoveredSession] {
+    let rows = SQLiteRows.read(db, """
+      SELECT conversation_id, workspace_uris, title, preview, CAST(strftime('%s', last_modified_time) AS INTEGER)
+      FROM conversation_summaries
+      WHERE parent_conversation_id = '' AND step_count > 0 AND NOT killed
+      """) ?? []
+    return rows.compactMap { row in
+      guard let id = row[0], !id.isEmpty else { return nil }
+      return DiscoveredSession(
+        provider: HarnessDriver.antigravity.rawValue, id: id, cwd: antigravityFolder(row[1]) ?? "",
+        title: clean(row[2]) ?? clean(row[3]) ?? "Antigravity chat",
+        date: Date(timeIntervalSince1970: Double(row[4] ?? "") ?? 0))
+    }
+  }
+
+  /// The first local folder of a chat's `workspace_uris` (a JSON list of URIs), decoded.
+  static func antigravityFolder(_ uris: String?) -> String? {
+    guard let data = uris?.data(using: .utf8),
+      let list = (try? JSONSerialization.jsonObject(with: data)) as? [String]
+    else { return nil }
+    return list.lazy.compactMap { URL(string: $0) }.first { $0.isFileURL && $0.path.hasPrefix("/") }?.path
   }
 
   // MARK: Pi and Oh My Pi

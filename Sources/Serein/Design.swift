@@ -475,6 +475,8 @@ struct InterfaceIcon: View {
     "harness.pi": "harness-pi", "harness.omp": "harness-ohmypi", "harness.grok": "harness-grok",
     // No mark is bundled for Gemini CLI: it shows the terminal glyph.
     "harness.gemini": "terminal",
+    // Nor for Antigravity, a desktop app: the app glyph.
+    "harness.antigravity": "widget",
     "serein.mark": "serein-mark",
   ]
   private static let assets: [String: NSImage] = Dictionary(uniqueKeysWithValues:

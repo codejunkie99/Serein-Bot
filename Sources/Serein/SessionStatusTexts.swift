@@ -38,6 +38,9 @@ import SwiftUI
     /// Its words are the turn's report, not the fallback: it posts as its own message. A finish
     /// without one is a row on the "Sessions finished" card.
     var reported: Bool? = nil
+    /// The report in its parts, so it posts as one row that opens (`FinishReport`). Absent in
+    /// checkpoints from before the row, which post as words.
+    var parts: CompletionExplanation.Parts? = nil
   }
   private struct Checkpoint: Codable {
     var tracker: SessionStatusTracker
@@ -226,6 +229,7 @@ import SwiftUI
         held[index].quiet = report.text.isEmpty
         held[index].reel = report.reel
         held[index].reported = true
+        held[index].parts = report.parts
         if let reel = report.reel {
           ReportReelMaker.remember(reel, project: event.folder, library: relay.browser.library)
         }
@@ -267,6 +271,7 @@ import SwiftUI
         held[index].title = nil
         held[index].reel = nil
         held[index].reported = nil
+        held[index].parts = nil
       }
     }
     guard checkpoint() else { return }
@@ -285,8 +290,12 @@ import SwiftUI
         guard relay.agent.postFinish(row, into: thread) == true else { return }
       } else {
         alreadyPosted = relay.agent.hasNotice(next.id, into: thread)
+        // A report the narrator told in parts is one row that opens to the rest.
+        let report = next.parts.flatMap { parts in
+          next.event.map { FinishReport(finish: Self.row(next, event: $0), outcome: parts.outcome, notes: parts.notes, source: parts.source) }
+        }
         guard relay.agent.postNotice(next.words, into: thread, waitingSession: next.waitingSession,
-          about: next.about, reel: next.reel, id: next.id) == true else { return }
+          about: next.about, reel: next.reel, report: report, id: next.id) == true else { return }
       }
       held.removeFirst()
       guard checkpoint() else { return }
@@ -308,7 +317,9 @@ import SwiftUI
   /// with its reel (`ReportReel`): git's line counts, its test runs, and the media it wrote in its
   /// project during the turn. Nil when its transcript cannot be read in time or says nothing. The
   /// chat's own pictures never show: they are often the person's screenshots, and not news.
-  static func report(_ event: SessionStatusTracker.Event, browser: BrowserModel, finishedAt: Date? = nil) async -> (text: String, reel: ReportReel?)? {
+  static func report(_ event: SessionStatusTracker.Event, browser: BrowserModel, finishedAt: Date? = nil) async
+    -> (text: String, reel: ReportReel?, parts: CompletionExplanation.Parts?)?
+  {
     let current = ExternalSessionStore.shared.sessions.first { $0.id == event.sessionID }
     let session: ExternalSession
     if let current {
@@ -344,13 +355,13 @@ import SwiftUI
     guard !answer.isEmpty || !activities.isEmpty else { return nil }
     let request = history.messages.last(where: { $0.role == "you" })?.text ?? ""
     let evidence = CompletionExplanation.Evidence(request: request, answer: answer, activities: activities, goalState: session.goal)
-    guard let text = await CompletionNarrator.explain(evidence, app: event.app, folder: event.folder,
+    guard let explained = await CompletionNarrator.explained(evidence, app: event.app, folder: event.folder,
       agent: RelayOrchestrator.shared?.agent) else { return nil }
-    if text.isEmpty { return ("", nil) }
+    guard let parts = explained else { return ("", nil, nil) }
     let reel = await ReportReelMaker.make(
       app: event.app, project: event.folder, cwd: session.cwd, since: event.startedAt, until: Date(),
       activities: activities, library: browser.library)
-    return (text, reel)
+    return (parts.text, reel, parts)
   }
 
   private func scheduleWake() {

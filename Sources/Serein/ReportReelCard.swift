@@ -12,6 +12,8 @@ struct ReportReelCard: View {
   let reel: ReportReel
   /// Reads the reel aloud; nil hides Listen.
   var speak: ((String) -> Void)? = nil
+  /// Inside another card (`FinishReportRow`): no header and no card of its own.
+  var bare = false
   @Environment(\.palette) private var p
   @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
   @Environment(\.sereinReducedEffects) private var previewReducedEffects
@@ -21,19 +23,27 @@ struct ReportReelCard: View {
 
   var body: some View {
     if !reel.isEmpty {
-      VStack(alignment: .leading, spacing: 12) {
-        header
-        if reel.filesTotal > 0 || reel.tests != nil || (reel.minutes ?? 0) > 0 { figures }
-        if !reel.files.isEmpty { bars }
-        if !reel.media.isEmpty { strip }
+      if bare {
+        content.frame(maxWidth: .infinity, alignment: .leading)
+      } else {
+        content
+          .padding(14)
+          .frame(maxWidth: AssistantMetrics.cardWide, alignment: .leading)
+          .assistantCard(p)
       }
-      .padding(14)
-      .frame(maxWidth: AssistantMetrics.cardWide, alignment: .leading)
-      .assistantCard(p)
-      .accessibilityElement(children: .contain)
-      .accessibilityLabel("\(reel.title): \(reel.summary)")
-      .onAppear { if reduce { shown = true } else { withAnimation(Motion.enter) { shown = true } } }
     }
+  }
+
+  private var content: some View {
+    VStack(alignment: .leading, spacing: bare ? 10 : 12) {
+      if !bare { header }
+      if reel.filesTotal > 0 || reel.tests != nil || (reel.minutes ?? 0) > 0 { figures }
+      if !reel.files.isEmpty { bars }
+      if !reel.media.isEmpty { strip }
+    }
+    .accessibilityElement(children: .contain)
+    .accessibilityLabel("\(reel.title): \(reel.summary)")
+    .onAppear { if reduce { shown = true } else { withAnimation(Motion.enter) { shown = true } } }
   }
 
   /// The app the title names ("Claude Code in serein agent"), the longest name that fits.

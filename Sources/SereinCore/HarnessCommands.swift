@@ -57,7 +57,7 @@ public enum HarnessCommands {
     case .opencode: args = OpenCodeAPI(version: version) == .v2 ? ["auth", "login"] : ["console", "login"]
     case .pi, .ohMyPi: args = []
     case .grok: args = ["login"]
-    case .gemini: args = []
+    case .gemini, .antigravity: args = []
     }
     // The display is exactly what runs, including the no-update switches, so the Terminal
     // fallback behaves the same.
@@ -115,8 +115,9 @@ public enum HarnessCommands {
     case .pi, .ohMyPi:
       guard let file, file.hasPrefix("/"), file.hasSuffix(".jsonl"), file.contains("/sessions/") else { return nil }
       args = ["--session", file]
-    // Serein lists no Gemini CLI sessions (it does not read its store).
-    case .gemini: return nil
+    // Serein lists no Gemini CLI sessions (it does not read its store). Antigravity's chats open
+    // in its app (`antigravity://`), not in a terminal.
+    case .gemini, .antigravity: return nil
     }
     let display = ([d.binaries[0]] + args).map { $0.contains(" ") ? "'\($0)'" : $0 }.joined(separator: " ")
     return HarnessCommand(
@@ -176,7 +177,7 @@ public enum HarnessCommands {
     case .cursor:
       guard fork == nil else { return nil }
       return (["--resume", id] + (named.map { ["--model", $0] } ?? []) + ["-p", text], nil)
-    case .claude, .codex, .gemini: return nil
+    case .claude, .codex, .gemini, .antigravity: return nil
     }
   }
 
