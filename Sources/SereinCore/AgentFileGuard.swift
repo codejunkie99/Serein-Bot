@@ -473,7 +473,37 @@ public enum AgentFileGuard {
     let target = safe(version) ? version.path : real.path
     let isLink = linkFolder.appendingPathComponent(given.lastPathComponent).path != real.path
     let linkOutside = !(linkFolder.path + "/").hasPrefix(target + "/")
-    return isLink && linkOutside && safe(linkFolder) ? [linkFolder.path, target] : [target]
+    var paths = isLink && linkOutside && safe(linkFolder) ? [linkFolder.path, target] : [target]
+    // A link part way down the path needs its folder too: Codex's standalone install runs
+    // ~/.local/bin/codex -> ~/.codex/packages/standalone/current/bin/codex, `current` -> releases/…,
+    // and without ~/.codex/packages/standalone the sandbox cannot follow `current` (execvp EPERM).
+    for folder in linkFolders(executable).map(URL.init(fileURLWithPath:)) where safe(folder) {
+      let path = folder.path
+      if !paths.contains(where: { path == $0 || path.hasPrefix($0 + "/") }) { paths.append(path) }
+    }
+    return paths
+  }
+  /// The physical folder of every link met while opening `path`, the last part included.
+  static func linkFolders(_ path: String) -> [String] {
+    var pending = URL(fileURLWithPath: path).standardizedFileURL.pathComponents.dropFirst().map { $0 }
+    var at = "/"
+    var folders: [String] = []
+    var hops = 0
+    while !pending.isEmpty, hops < 32 {
+      let part = pending.removeFirst()
+      let next = (at as NSString).appendingPathComponent(part)
+      guard let target = try? FileManager.default.destinationOfSymbolicLink(atPath: next) else {
+        at = next
+        continue
+      }
+      hops += 1
+      if !folders.contains(at) { folders.append(at) }
+      let parts = URL(fileURLWithPath: target, relativeTo: URL(fileURLWithPath: at, isDirectory: true))
+        .standardizedFileURL.pathComponents.dropFirst()
+      pending = Array(parts) + pending
+      at = "/"
+    }
+    return folders
   }
   public static func codexArguments(
     folder: URL, writable: Bool, attachments: [URL] = [], executable: String? = nil, privateRoots: [URL] = []
