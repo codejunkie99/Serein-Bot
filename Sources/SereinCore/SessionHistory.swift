@@ -362,6 +362,60 @@ public struct SessionHistory: Codable, Equatable, Sendable {
     }
   }
 
+  /// An Antigravity chat's last turn, for its finish report.
+  public struct AntigravityTurn: Equatable, Sendable {
+    public var title: String?
+    public var cwd: String?
+    /// The person's last words, and every agent step after them, as Antigravity indexed them.
+    public var request: String
+    public var answer: String
+    /// When the person last wrote: a time after the finish means a newer turn has begun.
+    public var lastInput: Date?
+  }
+
+  /// The last turn of a finished Antigravity chat, from its index's own full-text copy
+  /// (`conversations_fts_content`: per chunk, the person's and the agent's words joined, with the
+  /// byte where each step starts), read only. Nil while it runs, for a helper chat, or when the
+  /// index has no words for it. Read only where the person lets Serein read chats.
+  public static func antigravityTurn(db: String, id: String) -> AntigravityTurn? {
+    guard let summary = SQLiteRows.read(db, """
+      SELECT title, preview, workspace_uris, status, CAST(strftime('%s', last_user_input_time) AS INTEGER)
+      FROM conversation_summaries WHERE conversation_id = ? AND parent_conversation_id = '' AND NOT killed
+      """, [id])?.first,
+      !ExternalSessionReader.antigravityWorking.contains("'\(summary[3] ?? "")'")
+    else { return nil }
+    let chunks = (SQLiteRows.read(db, """
+      SELECT c1, c8, c9, c13, c14 FROM conversations_fts_content WHERE c0 = ? AND CAST(c1 AS INTEGER) >= 0
+      ORDER BY CAST(c1 AS INTEGER)
+      """, [id]) ?? []).map { row in
+      (users: offsets(row[1]), agents: offsets(row[2]), user: Array((row[3] ?? "").utf8), agent: Array((row[4] ?? "").utf8))
+    }
+    guard let last = chunks.lastIndex(where: { !$0.users.isEmpty }), let mark = chunks[last].users.last else { return nil }
+    func text(_ bytes: ArraySlice<UInt8>) -> String { String(decoding: bytes, as: UTF8.self) }
+    let mine = chunks[last].user
+    let request = text(mine[min(mark.byte, mine.count)...])
+    var answer: [String] = []
+    if let first = chunks[last].agents.first(where: { $0.step > mark.step }) {
+      let theirs = chunks[last].agent
+      answer.append(text(theirs[min(first.byte, theirs.count)...]))
+    }
+    answer += chunks[(last + 1)...].map { text($0.agent[...]) }
+    let said = answer.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }.joined(separator: "\n")
+    guard !said.isEmpty else { return nil }
+    // The end of a long turn says how it went; its start is mostly the work along the way.
+    let kept = said.count > 12_000 ? String(said.suffix(12_000)) : said
+    return AntigravityTurn(
+      title: clean(summary[0]) ?? clean(summary[1]), cwd: antigravityFolder(summary[2]),
+      request: request.trimmingCharacters(in: .whitespacesAndNewlines), answer: kept,
+      lastInput: summary[4].flatMap(Double.init).map(Date.init(timeIntervalSince1970:)))
+  }
+
+  /// `[[step, byte], …]`, in order.
+  static func offsets(_ json: String?) -> [(step: Int, byte: Int)] {
+    guard let data = json?.data(using: .utf8), let list = (try? JSONSerialization.jsonObject(with: data)) as? [[Int]] else { return [] }
+    return list.compactMap { $0.count == 2 ? (step: $0[0], byte: $0[1]) : nil }
+  }
+
   /// The first local folder of a chat's `workspace_uris` (a JSON list of URIs), decoded.
   static func antigravityFolder(_ uris: String?) -> String? {
     guard let data = uris?.data(using: .utf8),

@@ -1,11 +1,13 @@
 #if DEBUG
 import Foundation
+import SQLite3
 import SereinCore
 
 /// When a session on this Mac earns a text from Serein (SessionStatusTexts.swift), and what the
 /// text may say. Synthetic sessions only; nothing here looks at a real process.
 extension AssistantCoreChecks {
   static func sessionStatus(_ check: Check) throws {
+    try antigravityTurns(check)
     let transcript = """
       {"type":"user","timestamp":"2026-11-14T05:00:00.000Z","message":{"role":"user","content":"hi"}}
       {"type":"assistant","isSidechain":true,"timestamp":"2026-11-14T05:09:00.000Z","message":{"role":"assistant","content":[]}}
@@ -207,6 +209,44 @@ extension AssistantCoreChecks {
   }
 
   /// The "Sessions finished" card: one row per session, never the same event twice, short words.
+  /// A synthetic Antigravity index (`conversation_summaries.db`): a finished chat's last turn is
+  /// the person's last words and every agent step after them, cut at Antigravity's own byte offsets.
+  private static func antigravityTurns(_ check: Check) throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("serein-ag-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let path = folder.appendingPathComponent("conversation_summaries.db").path
+    var db: OpaquePointer?
+    guard sqlite3_open(path, &db) == SQLITE_OK, let db else { throw SereinError.invalid("No synthetic index.") }
+    // "é" is two bytes: the offsets are bytes, not characters.
+    let first = "Fix the café map.\n", second = "And the shocks?\n"
+    let early = "Looked at the map.\n", done = "Fixed the shock texture; tests pass.\n"
+    let sql = """
+      CREATE TABLE conversation_summaries (conversation_id text, title text, preview text, workspace_uris text, status text,
+        last_user_input_time datetime, parent_conversation_id text, killed numeric);
+      CREATE TABLE conversations_fts_content (id INTEGER PRIMARY KEY, c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, c12, c13, c14);
+      INSERT INTO conversation_summaries VALUES ('a', 'Physics Fixes', '', '["file:///tmp/earth"]', 'CASCADE_RUN_STATUS_IDLE',
+        '2026-12-04 04:00:00.5+00:00', '', 0),
+        ('b', 'Busy', '', '[]', 'CASCADE_RUN_STATUS_RUNNING', '2026-12-04 04:00:00+00:00', '', 0);
+      INSERT INTO conversations_fts_content (c0, c1, c8, c9, c13, c14) VALUES
+        ('a', -1, '', '', '', ''),
+        ('a', 0, '[[0,0],[5,\(first.utf8.count)]]', '[[1,0],[6,\(early.utf8.count)]]', '\(first)\(second)', '\(early)\(done)'),
+        ('a', 1, '[]', '[[9,0]]', '', 'Pushed nothing.'),
+        ('b', 0, '[[0,0]]', '[[1,0]]', 'Go', 'Working');
+      """
+    let made = sqlite3_exec(db, sql, nil, nil, nil)
+    sqlite3_close(db)
+    guard made == SQLITE_OK else { throw SereinError.invalid("The synthetic index was not written.") }
+    let turn = SessionHistory.antigravityTurn(db: path, id: "a")
+    try check(turn?.request == "And the shocks?" && turn?.answer == "Fixed the shock texture; tests pass.\nPushed nothing."
+      && turn?.title == "Physics Fixes" && turn?.cwd == "/tmp/earth",
+      "An Antigravity chat's last turn is its last request and every agent step after it, at its byte offsets")
+    try check(turn?.lastInput == ISO8601DateFormatter().date(from: "2026-12-04T04:00:00Z"),
+      "Its last input time comes from the index, so a newer turn is not reported as this one")
+    try check(SessionHistory.antigravityTurn(db: path, id: "b") == nil && SessionHistory.antigravityTurn(db: path, id: "z") == nil,
+      "A running or unknown Antigravity chat gives no turn")
+  }
+
   private static func sessionFinishes(_ check: Check) throws {
     typealias F = SessionFinishes
     let end = Date(timeIntervalSince1970: 2_000_000)
