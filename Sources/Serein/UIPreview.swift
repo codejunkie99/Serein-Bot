@@ -509,6 +509,12 @@ struct UIPreview {
         ModelChoice(model: "preview-codex-fast", name: "Preview Codex Fast", tier: .fastest, blurb: "Synthetic."),
         ModelChoice(model: "preview-codex-deep", name: "Preview Codex Deep", tier: .deepest, blurb: "Synthetic."),
       ])
+      // `--ui-builtin-model`: the chat is on Serein's own model, so the picker opens on Serein's tab.
+      if CommandLine.arguments.contains("--ui-builtin-model") {
+        agent.provider = .opencode
+        agent.model = BuiltInModel.modelID
+        agent.mode = .answer
+      }
     }
     if screen == "composer" || screen == "models" {
       agent.draft = "Compare these workspace ideas and suggest a clearer hierarchy.\nThen check spacing and keyboard navigation at the smaller window size."

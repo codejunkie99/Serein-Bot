@@ -169,6 +169,7 @@ struct Provider: RawRepresentable, Codable, Hashable, Identifiable {
   }
   static let codex = Provider(.codex)
   static let claude = Provider(.claude)
+  static let opencode = Provider(.opencode)
   /// Every harness Serein knows, in driver order.
   static var allCases: [Provider] { HarnessDriver.allCases.map(Provider.init) }
   /// Every app whose chats the Agents and Projects lists show: also Antigravity, which Serein reads
@@ -499,6 +500,8 @@ enum TaskMode: String, Codable, CaseIterable, Identifiable {
   /// than fail (`SereinConnect.releasesHeld`).
   func canThink(_ p: Provider) -> Bool {
     if p == provider, ProviderStore.shared.directConnection(p.driver, model: model) != nil { return true }
+    // The built-in model can always answer here; its first turn downloads and starts it.
+    if p == .opencode, Self.builtInUsable { return true }
     guard available[p] != nil else { return false }
     if pinned.contains(p) { return true }
     // Signed out, by its last check or its own answer (HarnessRegistry.markSignedOut), in every
@@ -728,6 +731,17 @@ enum TaskMode: String, Codable, CaseIterable, Identifiable {
     dispatchingRoute = false
     // A session command belongs to its own app; any other task the app cannot run moves.
     let direct = ProviderStore.shared.directConnection(provider.driver, model: model)
+    // The built-in model, picked or fallen back to, gets ready (download, server) first.
+    if provider == .opencode, let builtIn = BuiltInModel.model(model), Self.builtInUsable(builtIn),
+      !BuiltInModelHost.shared.serving(builtIn) {
+      waitForBuiltIn(builtIn) {
+        self.send(
+          override, chips: chips, plan: plan, waitedForCodex: waitedForCodex, waitedForRegistry: true,
+          libraryFolder: libraryFolder, linkChecked: linkChecked, relay: relay, initiator: initiator,
+          attached: attached, written: written)
+      }
+      return
+    }
     if direct != nil, nativeCommand != nil {
       error = "Provider connections do not have CLI session commands."
       return
@@ -759,6 +773,17 @@ enum TaskMode: String, Codable, CaseIterable, Identifiable {
           override, chips: chips, plan: plan, waitedForCodex: waitedForCodex, waitedForRegistry: true,
           libraryFolder: libraryFolder, linkChecked: linkChecked, relay: relay, initiator: initiator,
           attached: attached, written: written)
+      }
+      // Ready and still not routed: stop here rather than go round again.
+      let builtInStuck = BuiltInModel.model(model).map(BuiltInModelHost.shared.serving) == true
+      if nativeCommand == nil, Self.builtInUsable, !builtInStuck, !(snapshot?.installed == true && snapshot?.enabled == false) {
+        useBuiltIn()
+        return waitForBuiltIn {
+          self.send(
+            override, chips: chips, plan: plan, waitedForCodex: waitedForCodex, waitedForRegistry: true,
+            libraryFolder: libraryFolder, linkChecked: linkChecked, relay: relay, initiator: initiator,
+            attached: attached, written: written)
+        }
       }
       error =
         snapshot?.installed == true && snapshot?.enabled == false
@@ -1812,6 +1837,50 @@ enum TaskMode: String, Codable, CaseIterable, Identifiable {
     guard !runs(current) else { return nil }
     return Provider.allCases.first { $0 != current && runs($0) }
   }
+  /// Serein's built-in model may stand in when no AI app can: this Mac can run it and the person
+  /// has not turned its connection off or removed it.
+  static var builtInUsable: Bool {
+    let store = ProviderStore.shared
+    return BuiltInModelHost.refusal == nil && store.connection(BuiltInModel.connectionID)?.enabled != false
+      && store.connections.removed?.contains(BuiltInModel.connectionID) != true
+  }
+  /// A turn on the built-in model stays on it while it can run here (`dispatch`): no set-up AI
+  /// app stands in for it, though OpenCode, whose route it borrows, is not set up.
+  nonisolated static func keepsBuiltIn(_ provider: Provider, _ model: String, usable: Bool) -> Bool {
+    usable && provider == .opencode && BuiltInModel.model(model) != nil
+  }
+  /// This built-in model may run here: this Mac has the memory for it and the person has not
+  /// turned the built-in connection off or removed it.
+  static func builtInUsable(_ model: BuiltInModel.Model) -> Bool {
+    builtInUsable && BuiltInModelHost.refusal(model) == nil
+  }
+  static var builtInFailure: String {
+    if case .failed(let why) = BuiltInModelHost.shared.state { return why + " Or connect an AI app in Settings › AI apps." }
+    return ConnectNeed.noAIApp
+  }
+  /// This thread runs on the built-in model (its download and server start when the turn goes).
+  private func useBuiltIn() {
+    provider = .opencode
+    model = BuiltInModel.modelID
+  }
+  /// Gets the built-in model ready, showing its progress as the status, then runs `then`.
+  private func waitForBuiltIn(_ model: BuiltInModel.Model = BuiltInModel.standard, then: @escaping @MainActor () -> Void) {
+    let host = BuiltInModelHost.shared
+    status = host.waitingWords
+    let progress = host.$state.receive(on: RunLoop.main).sink { [weak self] _ in
+      MainActor.assumeIsolated { self?.status = host.waitingWords }
+    }
+    Task { @MainActor in
+      let ready = await host.ensure(model)
+      progress.cancel()
+      guard ready else {
+        self.status = "Ready when you are"
+        self.error = Self.builtInFailure
+        return
+      }
+      then()
+    }
+  }
   /// The thread's app cannot run `next` here: the task moves to its stand-in, on that app's
   /// default model, and a toast says so. An app still being probed keeps the task.
   private func fitHarness(_ next: TaskMode, edits: Bool, relay: Bool = false) {
@@ -1851,6 +1920,14 @@ enum TaskMode: String, Codable, CaseIterable, Identifiable {
       return
     }
     guard let browser, let executable = helperExecutable else {
+      // shortcut: with only the built-in model there is no CLI to classify with, so Auto answers
+      // here; route through the built-in model itself if people want Auto's places without an app.
+      if browser != nil, Self.builtInUsable {
+        mode = .answer
+        autoRouting = true
+        dispatchingRoute = true
+        return send(prompt, chips: chips, plan: plan)
+      }
       ComposerContext.shared.put(chips)
       error = ConnectNeed.noAIApp
       return
@@ -2171,13 +2248,30 @@ extension AgentModel {
     }
     try validatePage()
     var target = target
-    let directTarget = ProviderStore.shared.directConnection(target.provider.driver, model: target.model)
-    if directTarget == nil, let standIn = standIn(for: target.provider, target.mode, edits: target.mode == .project && target.edits, relay: target.relay) {
+    var directTarget = ProviderStore.shared.directConnection(target.provider.driver, model: target.model)
+    // The built-in model, picked, needs no AI app, so none stands in for it: before its server is
+    // up it has no connection yet, and a stand-in here took its turn to another app's default
+    // model (Claude Code's), unasked. It gets ready below instead.
+    let builtInPicked = Self.keepsBuiltIn(
+      target.provider, target.model, usable: BuiltInModel.model(target.model).map(Self.builtInUsable) == true)
+    if directTarget == nil, !builtInPicked, let standIn = standIn(for: target.provider, target.mode, edits: target.mode == .project && target.edits, relay: target.relay) {
       let models = HarnessRegistry.shared.models(standIn)
       let chosen = models.first(where: \.isDefault) ?? models.first
       target.provider = standIn
       target.model = chosen?.id ?? ""
       if let chosen { target.effort = Self.effort(for: chosen, keeping: target.effort, sameProvider: false) }
+    }
+    if directTarget == nil, HarnessRegistry.shared.executable(target.provider) == nil, available[target.provider] == nil,
+      Self.builtInUsable
+    {
+      target.provider = .opencode
+      target.model = BuiltInModel.modelID
+    }
+    if target.provider == .opencode, let builtIn = BuiltInModel.model(target.model) {
+      guard await BuiltInModelHost.shared.ensure(builtIn) else {
+        throw SereinError.invalid(Self.builtInFailure)
+      }
+      directTarget = ProviderStore.shared.directConnection(target.provider.driver, model: target.model)
     }
     guard let executable = directTarget == nil ? (available[target.provider] ?? HarnessRegistry.shared.executable(target.provider)) : Bundle.main.executableURL?.path else {
       throw SereinError.invalid(ConnectNeed.noAIApp)

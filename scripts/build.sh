@@ -49,6 +49,8 @@ cp docs/licenses/Sparkle-LICENSE.txt "$APP/Contents/Resources/Sparkle-LICENSE.tx
 # transcribe.cpp runs the dictation model. SwiftPM names the artifact folder after the checkout.
 ditto .build/artifacts/*/CTranscribe/TranscribeCpp.xcframework/macos-arm64_x86_64/CTranscribe.framework "$APP/Contents/Frameworks/CTranscribe.framework"
 cp docs/licenses/transcribe.cpp-LICENSES.txt "$APP/Contents/Resources/transcribe.cpp-LICENSES.txt"
+# llama.cpp's server runs Serein's built-in model (BuiltInModel) when no AI app is set up.
+scripts/llama-server.sh "$APP"
 python3 scripts/package_notices.py "$APP/Contents/Resources"
 ICON_WORK="$STAGE/Serein.iconset"
 swift scripts/icon.swift "$ICON_WORK"
@@ -110,6 +112,10 @@ if [ "${SEREIN_NOTARIZE:-0}" = 1 ]; then
   codesign --force --options runtime --timestamp --sign "$IDENTITY" "$SPARKLE/Versions/B/Updater.app"
   codesign --force --options runtime --timestamp --sign "$IDENTITY" "$SPARKLE"
   codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/Frameworks/CTranscribe.framework"
+  for lib in "$APP/Contents/Frameworks"/lib*.dylib; do
+    [ -e "$lib" ] && codesign --force --options runtime --timestamp --sign "$IDENTITY" "$lib"
+  done
+  [ ! -e "$APP/Contents/MacOS/llama-server" ] || codesign --force --options runtime --timestamp --sign "$IDENTITY" "$APP/Contents/MacOS/llama-server"
   codesign --force --options runtime --timestamp --entitlements scripts/Serein.entitlements --sign "$IDENTITY" "$APP"
   codesign --verify --deep --strict "$APP"
   codesign -dv --verbose=4 "$APP" 2>&1 | grep -Fx "TeamIdentifier=${TEAM_ID}" >/dev/null || {

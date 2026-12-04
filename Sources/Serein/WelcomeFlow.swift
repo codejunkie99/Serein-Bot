@@ -45,6 +45,7 @@ struct WelcomeFlowView: View {
         WelcomeHero(firstMessage: firstMessage)
       }
       featuredCard
+      builtInCard
       choicesCard
       WelcomeAfterward()
       if let driver = picking { pickerBlock(driver) }
@@ -88,6 +89,37 @@ struct WelcomeFlowView: View {
         }
       }.frame(maxWidth: AssistantMetrics.cardWide, alignment: .leading)
         .accessibilityElement(children: .contain)
+    }
+  }
+  /// No account at all: Serein's own model, run on this Mac (BuiltInModel). Picking it sets the
+  /// main assistant's route; the first message downloads it (5 GB, once) and starts it.
+  @ViewBuilder private var builtInCard: some View {
+    if !probing, AgentModel.builtInUsable,
+      let route = relay.agent.routes(.opencode, models: [BuiltInModel.modelID]).first, route.selectable
+    {
+      let on = relay.assistantEngine(relay.team.main).model == BuiltInModel.modelID
+      Button {
+        relay.chooseRoute(route, for: relay.team.main?.id ?? RelayTeam.mainID)
+      } label: {
+        HStack(alignment: .center, spacing: 12) {
+          SereinMark(size: 26).frame(width: 28, height: 28)
+          VStack(alignment: .leading, spacing: 2) {
+            Text("No account? Use Serein's own model").font(AssistantType.name).foregroundStyle(p.ink)
+            Text("Free and private: an uncensored model that runs on this Mac. Downloads 5 GB once.")
+              .font(AssistantType.meta).foregroundStyle(p.secondary).fixedSize(horizontal: false, vertical: true)
+          }
+          Spacer(minLength: 8)
+          Text(on ? "In use" : "Use it").font(AssistantType.meta).foregroundStyle(p.ink)
+            .padding(.horizontal, 14).frame(height: 28).background(p.track, in: Capsule())
+        }
+        .padding(14).frame(maxWidth: .infinity, alignment: .leading)
+        .assistantCard(p)
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(AssistantPressStyle())
+      .disabled(on)
+      .frame(maxWidth: AssistantMetrics.cardWide, alignment: .leading)
+      .accessibilityLabel("Use Serein's own model. Free and private, runs on this Mac.\(on ? " In use." : "")")
     }
   }
   @ViewBuilder private var featuredTiles: some View {

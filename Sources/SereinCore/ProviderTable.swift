@@ -130,6 +130,8 @@ public enum ProviderTable {
     .init("digitalocean", "DigitalOcean", .enterprise, "https://inference.do-ai.run/v1", catalog: "digitalocean", key: "https://cloud.digitalocean.com/gen-ai"),
     .init("scaleway", "Scaleway", .enterprise, "https://api.scaleway.ai/v1", catalog: "scaleway", key: "https://console.scaleway.com/iam/api-keys"),
     .init("ovhcloud", "OVHcloud", .enterprise, "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", catalog: "ovhcloud", key: "https://endpoints.ai.cloud.ovh.net"),
+    .init(BuiltInModel.connectionID, BuiltInModel.name, .local, BuiltInModel.baseURL, keyless: true, port: BuiltInModel.port,
+          note: "Runs on this Mac. Serein downloads it the first time a task needs a model and no AI app is set up."),
     .init("ollama", "Ollama", .local, "http://127.0.0.1:11434/v1", keyless: true, port: 11434),
     .init("lmstudio", "LM Studio", .local, "http://127.0.0.1:1234/v1", catalog: "lmstudio", keyless: true, port: 1234),
     .init("llamacpp", "llama.cpp", .local, "http://127.0.0.1:8080/v1", fields: [.baseURL], keyless: true, port: 8080),

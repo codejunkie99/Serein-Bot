@@ -517,6 +517,8 @@ import SwiftUI
     // The Mac may sleep again as soon as Serein is gone.
     MacAwake.shared.release()
     ManagedLocalServer.close()
+    // The built-in model's server goes with Serein.
+    BuiltInModelHost.shared.quit()
     UsageStats.shared.finish()
     agent?.cancel()
     // Before the browser tasks end: a recording still running is dropped, unsaved ones due go.
@@ -900,6 +902,15 @@ if CommandLine.arguments.contains("--verify-speech-engine") {
   Task { @MainActor in
     do { try await checkSpeechEngine(); exit(0) }
     catch { fputs("FAIL: \(error.localizedDescription)\n", stderr); exit(1) }
+  }
+  app.run()
+  exit(1)
+}
+if CommandLine.arguments.contains("--verify-builtin-model") {
+  app.setActivationPolicy(.accessory)
+  Task { @MainActor in
+    do { try await BuiltInModelProbe.run(); exit(0) }
+    catch { BuiltInModelHost.shared.quit(); fputs("FAIL: \(error.localizedDescription)\n", stderr); exit(1) }
   }
   app.run()
   exit(1)

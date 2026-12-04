@@ -71,6 +71,7 @@ enum AssistantCoreChecks {
     ("appAccess", AssistantCoreChecks.appAccess),
     ("voiceRoute", AssistantCoreChecks.voiceRoute),
     ("speechModel", AssistantCoreChecks.speechModel),
+    ("builtInModel", AssistantCoreChecks.builtInModel),
     ("setupSwitches", AssistantCoreChecks.setupSwitches),
     ("delegatedAccess", AssistantCoreChecks.delegatedAccess),
     ("signInFlow", AssistantCoreChecks.signInFlow),

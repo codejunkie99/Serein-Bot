@@ -336,7 +336,8 @@ extension RelayOrchestrator {
       let chosen = Provider(rawValue: route.provider)
       // A route refused now (signed out, a version gate) stays: its turn fails closed at send with
       // that reason, never moved silently onto Serein's engine, which could change who pays.
-      if chosen.thinksForSerein, agent.available[chosen] != nil {
+      let builtIn = chosen == .opencode && BuiltInModel.model(route.model).map(AgentModel.builtInUsable) == true
+      if chosen.thinksForSerein, agent.available[chosen] != nil || builtIn {
         let pick = RelayToolHost.modelAndEffort(
           ["model": route.model, "effort": route.effort ?? ""], models: HarnessRegistry.shared.models(chosen))
         return (chosen, pick.model, pick.effort)
