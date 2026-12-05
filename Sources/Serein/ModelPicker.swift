@@ -256,8 +256,9 @@ struct ModelPickerView: View {
   @Environment(\.palette) var p
   var dark: Bool { p.isDark }
 
-  /// `backups`: the ordered routes a failing chat moves to (ModelBackupsList).
-  enum Rail { case favorites, harness, backups }
+  /// `backups`: the ordered routes a failing chat moves to (ModelBackupsList). `serein`: the
+  /// models Serein runs itself on this Mac (BuiltInModel), apart from any AI app.
+  enum Rail { case favorites, harness, backups, serein }
   enum Item: Identifiable {
     case model(Row)
     case legacy(Provider, Int)
@@ -326,7 +327,9 @@ struct ModelPickerView: View {
       }.map(Item.model)
     }
     if rail == .favorites { return all.filter { favorites.contains($0.id) }.map(Item.model) }
-    let own = models(viewed)
+    if rail == .serein { return sereinRows.map(Item.model) }
+    // Serein's own model is listed under Serein, not under the app whose route it borrows.
+    let own = models(viewed).filter { !Self.isSereins($0) }
     let current = own.filter { !$0.model.isLegacy }
     let legacy = own.filter(\.model.isLegacy)
     // Starred first, then the harness's default, then new models, then the rest in the harness's order.
@@ -341,6 +344,11 @@ struct ModelPickerView: View {
     }
     return out
   }
+  /// Serein's own models: the built-in one (it runs on OpenCode's direct route, with no OpenCode).
+  var sereinRows: [Row] { models(.opencode).filter(Self.isSereins) }
+  static func isSereins(_ row: Row) -> Bool { row.provider == .opencode && BuiltInModel.model(row.model.id) != nil }
+  /// Serein's rail tab shows while this Mac can run its model, or a chat already uses it.
+  var showsSerein: Bool { AgentModel.builtInUsable || BuiltInModel.model(engine.model) != nil }
   func isSelected(_ row: Row) -> Bool {
     let engine = self.engine
     let id = registry.chosen(engine.provider, engine.model)?.id ?? ClaudeModelID.split(engine.model).base
@@ -400,6 +408,7 @@ struct ModelPickerView: View {
         let current = engine.provider
         viewed = providers.contains(current) ? current : providers.first ?? .codex
         rail = favorites.keys.isEmpty ? .harness : .favorites
+        if engine.provider == .opencode, BuiltInModel.model(engine.model) != nil { rail = .serein }
         active = items.firstIndex(where: isSelected) ?? 0
         focused = true
       }
@@ -415,6 +424,7 @@ struct ModelPickerView: View {
   var emptyText: String {
     if searching { return "No models found" }
     if rail == .harness { return "\(viewed.name) lists no models yet" }
+    if rail == .serein { return BuiltInModelHost.refusal ?? "Serein has no model of its own here" }
     return "No starred models yet — hit a row's star"
   }
   /// The viewed harness when its CLI reports no sign-in: its rows stay greyed, and the footer
@@ -464,6 +474,12 @@ struct ModelPickerView: View {
               action: { rail = .backups }) {
         InterfaceIcon(systemName: "arrow.triangle.branch", size: 16)
           .foregroundStyle(rail == .backups ? KeelPicker.text(dark) : KeelPicker.muted(dark).opacity(0.75))
+      }
+      if showsSerein {
+        RailTab(selected: rail == .serein, help: "Serein — its own uncensored model, run on this Mac", badge: nil,
+                action: { rail = .serein }) {
+          SereinMark(size: 17, color: rail == .serein ? nil : KeelPicker.muted(dark))
+        }.accessibilityLabel("Serein")
       }
       Rectangle().fill(KeelPicker.hairline(dark, 0.08)).frame(height: 1)
         .padding(.horizontal, -4).padding(.vertical, 1)
@@ -613,12 +629,15 @@ struct ModelPickerView: View {
     let selected = isSelected(row)
     let starred = favorites.contains(row.id)
     let route = row.route
-    let second = [row.provider.name, row.model.subProvider].compactMap { $0 }.joined(separator: " · ")
+    let sereins = Self.isSereins(row)
+    let second = sereins ? "Serein · runs on this Mac" : [row.provider.name, row.model.subProvider].compactMap { $0 }.joined(separator: " · ")
     let caps = route.caps.map(\.label).joined(separator: " · ")
     // A greyed route says why on its second line; an open one says whose it is and what it can do.
     let detail = route.reason ?? second + " · " + caps
     return HStack(spacing: 8) {
-      ModelMonogram(provider: row.provider, size: 24)
+      Group {
+        if sereins { SereinMark(size: 20).frame(width: 24, height: 24) } else { ModelMonogram(provider: row.provider, size: 24) }
+      }
       VStack(alignment: .leading, spacing: 2) {
         HStack(spacing: 6) {
           Text(row.model.name).font(UIStyle.font(12.5, weight: .medium))
@@ -865,7 +884,9 @@ struct ModelPill: View {
       .help("\(engine.provider.name) · \(name). " + choose)
       .accessibilityLabel(label)
       .accessibilityValue("\(name), \(engine.provider.name)")
-      .popover(isPresented: $open, arrowEdge: .bottom) {
+      // A header's pill opens the picker below it; the composer's, at the window's foot, above it,
+      // where the window has room (below, its tabs fell past the window's edge).
+      .popover(isPresented: $open, arrowEdge: headerHeight == nil ? .top : .bottom) {
         ModelPickerView(agent: agent, chat: chat, assistant: assistant?.id) { open = false }
           .frame(width: KeelPicker.width, height: KeelPicker.height)
           .background(KeelPicker.surface(p.isDark))
@@ -920,6 +941,12 @@ extension AgentModel {
       hasKey: registry.hasKey(driver), models: models
     ).map { route in
       var route = route
+      if driver == .opencode, let builtIn = BuiltInModel.model(route.model), Self.builtInUsable(builtIn) {
+        route.installed = true
+        route.costClass = .free
+        route.reason = project ? "\(BuiltInModel.name) has no file or shell tools, so it cannot run a project task." : nil
+        return route
+      }
       guard driver == .claude || driver == .opencode,
         let c = ProviderRun.connection(forModel: route.model, wire: driver == .claude ? .anthropic : .openai, in: connections)
       else {

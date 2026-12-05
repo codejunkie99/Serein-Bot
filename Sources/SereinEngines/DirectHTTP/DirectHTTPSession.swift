@@ -104,13 +104,21 @@ actor DirectHTTPSession: EngineSession {
 
   private static let idle = 120
 
+  /// The turn's instructions; on a Serein built-in model, led by which one it is (Model.identity).
+  static func system(_ stable: String, connection: String, model: String) -> String {
+    guard connection == BuiltInModel.connectionID else { return stable }
+    let identity = (BuiltInModel.model(model) ?? BuiltInModel.model(String(model.drop { $0 != "/" }.dropFirst())))?.identity
+    return [identity ?? "", stable].filter { !$0.isEmpty }.joined(separator: "\n\n")
+  }
+
   private func run(_ prompt: TurnPrompt, request: TurnRequest) async throws -> StopReason {
     guard let model = request.model, !model.isEmpty, prompt.command == nil else {
       throw DirectHTTPError.invalid("Select a provider model and send a message.")
     }
     let tools = try DirectHTTPTools(request: request, enabled: route.connection.tools != false)
     var messages: [[String: Any]] = []
-    if !prompt.stable.isEmpty { messages.append(["role": "system", "content": prompt.stable]) }
+    let system = Self.system(prompt.stable, connection: route.connection.id, model: model)
+    if !system.isEmpty { messages.append(["role": "system", "content": system]) }
     let text = [prompt.volatile, prompt.recovery ?? prompt.message].filter { !$0.isEmpty }.joined(separator: "\n\n")
     var parts: [[String: Any]] = [["type": "text", "text": text]]
     if !request.images.isEmpty {
@@ -142,6 +150,8 @@ actor DirectHTTPSession: EngineSession {
     }
     var handled = Set<String>()
     var toolCount = 0
+    // Any words the model wrote this turn; none means a finish summary stands in as the reply.
+    var said = false
     var echoReasoning = host != "api.groq.com"
     var askUsage = true
     var shortened = false
@@ -239,6 +249,7 @@ actor DirectHTTPSession: EngineSession {
         }
       }
       let reply = try await ask()
+      if !reply.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { said = true }
       for words in inFlight { words.taken.resume(returning: .steered) }
       inFlight = []
       try Task.checkCancellation()
@@ -283,13 +294,25 @@ actor DirectHTTPSession: EngineSession {
         events.yield(.toolEnded(id: call.id, result: result.failed ? .failed : .ok))
         if responses { responseInput.append(["type": "function_call_output", "call_id": call.id, "output": result.text]) }
         messages.append(["role": "tool", "tool_call_id": call.id, "content": result.text])
-        if Machine.isFinish(call.name), !result.failed { return .endTurn }
+        if Machine.isFinish(call.name), !result.failed {
+          // A model that finished without a word (small local ones often do) still answers: its
+          // finish summary is the reply, so the chat never ends on an empty bubble.
+          if !said, let summary = Self.finishSummary(call.arguments) { events.yield(.text(summary)) }
+          return .endTurn
+        }
       }
       if round < 63 { events.yield(.newMessage) }
     }
     throw DirectHTTPError.invalid("The provider reached the limit of 64 model rounds in this turn.")
   }
 
+  /// The `summary` a finish call carries, trimmed; nil when it has none.
+  static func finishSummary(_ arguments: String) -> String? {
+    guard let object = try? JSONSerialization.jsonObject(with: Data(arguments.utf8)) as? [String: Any],
+      let summary = (object["summary"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty
+    else { return nil }
+    return summary
+  }
   private static func withoutEchoes(_ messages: [[String: Any]]) -> [[String: Any]] {
     messages.map { message in
       var message = message.filter { !DirectHTTPReply.echoKeys.contains($0.key) }

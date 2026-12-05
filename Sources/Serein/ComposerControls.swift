@@ -51,7 +51,12 @@ struct ComposerControls: View {
       destinationChips(fit)
       if expanded { Spacer(minLength: 8) }
       DropdownPill(kind: .modelAndTraits, owner: owner, help: "Model and reasoning: \(modelAndEffort)\(signedIn ? "" : " · not signed in")") {
-        HarnessGlyph(provider: agent.provider, size: 16, tinted: true)
+        // Serein's own model wears Serein's mark, not the app whose route it borrows.
+        if agent.provider == .opencode, BuiltInModel.model(agent.model) != nil {
+          SereinMark(size: 15)
+        } else {
+          HarnessGlyph(provider: agent.provider, size: 16, tinted: true)
+        }
         if fit == .full {
           Text(([modelName] + effortSummary).joined(separator: " · ")).lineLimit(1).truncationMode(.middle).frame(maxWidth: 200)
         }

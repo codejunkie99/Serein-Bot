@@ -366,6 +366,12 @@ import SereinEngines
           all.append(HarnessModel(id: c.openCodeID + "/" + model, name: model))
         }
       }
+      // Listed before its download: picking it downloads and starts it on the first send.
+      // Only the ones this Mac has the memory for.
+      if AgentModel.builtInUsable {
+        all.removeAll { BuiltInModel.model($0.id) != nil }
+        all.insert(contentsOf: BuiltInModelHost.runnable.map { HarnessModel(id: $0.modelID, name: $0.displayName) }, at: 0)
+      }
     }
     let now = Date()
     return ProviderStore.shared.decorate(all, driver: driver).map { model in

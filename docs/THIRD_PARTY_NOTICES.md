@@ -15,3 +15,9 @@ The [bundled Rust dependency notices](../Sources/Serein/Computer/cua-driver-crat
 ### Lume offline provisioning
 
 `MacOfflineProvisioning` and `MacOfflineSetup` adapt the offline Data-volume provisioning approach and macOS autologin encoding from [Lume's MacOSOfflineSetupPatcher.swift](https://github.com/trycua/cua/blob/9166817485ae53f3966935c13878a8196d79a399/libs/lume/src/Unattended/MacOSOfflineSetupPatcher.swift), MIT licensed, copyright (c) 2025 Cua AI, Inc. Serein uses its own generated per-VM credentials, guest login service and local finalizer; it does not enable Lume's SSH or networking defaults. The complete notice is retained in [licenses/Cua-MIT.txt](licenses/Cua-MIT.txt) and bundled with Serein Computer as `Contents/Resources/Cua-MIT.txt`. No Lume binary or dependency is included.
+
+## llama.cpp
+
+Serein's built-in model runs on the unmodified macOS arm64 `llama-server` and its libraries from [llama.cpp b12919](https://github.com/ggml-org/llama.cpp/releases/tag/b12919). The build checks the release archive against the SHA-256 pinned in `BuiltInModel.Server`. llama.cpp is MIT licensed, copyright (c) 2023-2026 The ggml authors. The notice is retained at [licenses/llama.cpp-MIT.txt](licenses/llama.cpp-MIT.txt).
+
+The model itself is not shipped with the app. Serein downloads [Qwen3-8B-abliterated](https://huggingface.co/huihui-ai/Qwen3-8B-abliterated) (Apache-2.0, derived from Qwen3-8B by the Qwen team) as mradermacher's Q4_K_M GGUF, pinned to one revision and one SHA-256, the first time a task needs a model and no AI app is set up. On Macs with at least 32 GB of memory the person can pick a second built-in model, [Huihui-Qwen3.8-27B-abliterated](https://huggingface.co/huihui-ai/Huihui-Qwen3.8-27B-abliterated-GGUF) (Apache-2.0, derived from Qwen3.8-27B by the Qwen team), as huihui-ai's own Q4_K GGUF, also pinned to one revision and one SHA-256 and downloaded the first time a task on it runs.

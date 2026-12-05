@@ -18,7 +18,7 @@ python3 scripts/verify_package.py
 open dist/Serein.app
 ```
 
-The first build downloads the pinned dependencies: Sparkle 2.10.0 and the transcribe.cpp 0.4.2 framework that runs dictation.
+The first build downloads the pinned dependencies: Sparkle 2.10.0, the transcribe.cpp 0.4.2 framework that runs dictation, and llama.cpp b12919's `llama-server`, which runs the built-in model (set `SEREIN_BUILTIN_MODEL=0` to leave it out).
 
 ## Output
 
