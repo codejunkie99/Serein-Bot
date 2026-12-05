@@ -113,8 +113,9 @@ struct DirectHTTPReply {
             }
           }
         }
-        if let usage = frame["usage"] as? [String: Int] {
-          events.yield(.usage(input: usage["input_tokens"] ?? 0, output: usage["output_tokens"] ?? 0, cachedInput: nil))
+        if let usage = frame["usage"] as? [String: Any] {
+          let cached = (usage["input_tokens_details"] as? [String: Any])?["cached_tokens"] as? Int
+          events.yield(.usage(input: usage["input_tokens"] as? Int ?? 0, output: usage["output_tokens"] as? Int ?? 0, cachedInput: cached))
         }
         reply.finish = status == "completed" ? "stop" : "length"
         try reply.validate()
@@ -136,18 +137,23 @@ struct DirectHTTPReply {
     }
     var consumed = 0
     var line = Data()
+    func processLine() throws -> Bool {
+      let raw = String(decoding: line, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+      line.removeAll(keepingCapacity: true)
+      guard raw.hasPrefix("data:") else { return false }
+      let payload = raw.dropFirst(5).trimmingCharacters(in: .whitespaces)
+      if payload == "[DONE]" { return true }
+      try reply.consume(Data(payload.utf8), events: events, secret: secret)
+      return false
+    }
     // Bound the bytes even when a failing endpoint never sends a newline.
     for try await byte in bytes {
       consumed += 1
       guard consumed <= 8_000_000, line.count <= 1_000_000 else { throw DirectHTTPError.invalid("The provider response is too large.") }
       if byte != 10 { line.append(byte); continue }
-      let raw = String(decoding: line, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-      line.removeAll(keepingCapacity: true)
-      guard raw.hasPrefix("data:") else { continue }
-      let payload = raw.dropFirst(5).trimmingCharacters(in: .whitespaces)
-      if payload == "[DONE]" { break }
-      try reply.consume(Data(payload.utf8), events: events, secret: secret)
+      if try processLine() { break }
     }
+    if !line.isEmpty { _ = try processLine() }
     try reply.validate()
     return reply
   }

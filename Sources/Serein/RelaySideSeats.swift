@@ -74,8 +74,9 @@ extension RelayOrchestrator {
     line.from = me.id
     line.re = asked.id
     line.line = SideSeat.backgroundLine
-    channelPost(line, into: chat)
     agent.hub.stop(run)
+    agent.clearRemoteSession(for: chat)
+    channelPost(line, into: chat)
     return record
   }
 

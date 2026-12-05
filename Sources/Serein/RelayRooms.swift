@@ -265,6 +265,16 @@ extension RelayOrchestrator {
     var files: [HandoffPacket.FileRef] = []
     for file in steps.compactMap(Self.file) where !files.contains(file) { files.append(file) }
     let words = personWords(room.root, record)
+    var summaryText = record.task
+    if record.side == .busy {
+      let recent = chatMessages(record.askedIn)
+        .filter { $0.notice != true && RelayAutomatic.kind(of: $0.text) == nil && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+        .suffix(4)
+        .map { "\($0.role == "you" ? "User" : "Assistant"): \(AgentPrivacy.redact($0.text, limit: 240))" }
+      if !recent.isEmpty {
+        summaryText = record.task + "\n\nRecent chat context:\n" + recent.joined(separator: "\n")
+      }
+    }
     let (from, to, chain) = (profileName(record.from), profileName(record.to), record.holders.map(profileName))
     // What the team settled and still asks so far: the room's notes, as the packet is sealed now.
     let noted = rooms.notes(in: id)
@@ -275,7 +285,7 @@ extension RelayOrchestrator {
       let rules = await self?.rulesBlock(profileID: sent.to, thread: sent.threadID) ?? ""
       return HandoffPacket(
         in: room, n: n, handoff: sent.id, parent: parentPacket, from: from, to: to, chain: chain, createdAt: sent.createdAt,
-        rules: rules, contract: .init(task: sent.task), personWords: words, summary: sent.task,
+        rules: rules, contract: .init(task: sent.task), personWords: words, summary: summaryText,
         decisions: decisions, openAsks: asks, files: files, trail: trail)
     }
     return record
@@ -419,13 +429,28 @@ extension RelayOrchestrator {
       return handed.map { [.init(text: $0.task, at: $0.createdAt)] } ?? []
     }
     let messages = chatMessages(thread)
-    guard let start = messages.firstIndex(where: { $0.id == message }) else { return [] }
+    guard let start = messages.firstIndex(where: { $0.id == message }) else {
+      if record.side == .busy {
+        return messages.filter { $0.role == "you" && RelayAutomatic.kind(of: $0.text) == nil }
+          .suffix(3)
+          .map { .init(text: $0.text, at: $0.sentAt ?? Date()) }
+      }
+      return []
+    }
+    if record.side == .busy {
+      let prior = messages[...start].filter { $0.role == "you" && RelayAutomatic.kind(of: $0.text) == nil }
+        .suffix(3)
+        .map { HandoffPacket.Quote(text: $0.text, at: $0.sentAt ?? Date()) }
+      if !prior.isEmpty { return prior }
+    }
     return messages[start...].filter { $0.role == "you" && RelayAutomatic.kind(of: $0.text) == nil }
       .map { .init(text: $0.text, at: $0.sentAt ?? Date()) }
   }
 
   private func chatMessages(_ thread: String) -> [AgentMessage] {
-    agent.hub.latest(for: thread)?.transcript ?? agent.conversations.first { $0.id == thread }?.messages ?? []
+    let live = agent.hub.latest(for: thread)?.transcript ?? []
+    let saved = agent.conversations.first { $0.id == thread }?.messages ?? []
+    return saved.count >= live.count ? saved : live
   }
 
   /// A file the step wrote ("Edited Sources/App.swift") or a page it opened ("Read example.com").

@@ -1767,14 +1767,19 @@ struct RelayPanelView: View {
     relay.approvals.first { $0.threadID == relay.threadID }?.title
   }
   /// The other assistants that work for this chat now (a hand-off asked here that runs), for
-  /// their typing rows.
-  private var busyHelpers: [(id: String, profile: RelayProfile?, name: String)] {
+  /// their typing rows. Skips same-assistant side seats when the chat's own foreground trail is
+  /// already active so two Serein progress spinners never stack on top of each other.
+  private var busyHelpers: [(id: String, profile: RelayProfile?, name: String, caption: String?)] {
     let running = relay.handoffLedger.records.filter { $0.state == .running && $0.askedIn == relay.threadID }
+    let ownerID = relay.assistantOwning(thread: relay.threadID) ?? relay.team.activeID
+    let foregroundBusy = relay.replyingHere || relay.outgoingHere != nil
     var seen = Set<String>()
     return running.compactMap { record in
+      if record.side != nil && record.to == ownerID && foregroundBusy { return nil }
       guard seen.insert(record.to).inserted else { return nil }
       let profile: RelayProfile? = relay.team.profiles.first { $0.id == record.to }
-      return (id: record.to, profile: profile, name: relay.profileName(record.to))
+      let caption: String? = (record.side == .background && record.to == ownerID) ? "Working in the background" : nil
+      return (id: record.to, profile: profile, name: relay.profileName(record.to), caption: caption)
     }
   }
   private func taskCard(_ id: String, first: Bool) -> AnyView {
@@ -1952,7 +1957,7 @@ struct RelayPanelView: View {
     QueuedBubbles(relay: relay)
     // Every other assistant that works for this chat now: the dots, "Asking …".
     ForEach(busyHelpers, id: \.id) { helper in
-      TypingRow(name: helper.name, profile: helper.profile,
+      TypingRow(name: helper.name, profile: helper.profile, caption: helper.caption,
                 announceKey: "\(helper.id):\(relay.threadID):\(relay.transcript.last?.id ?? "")")
     }
     // Under the reply: a card for each connection the message needed and did not have.
@@ -2939,7 +2944,14 @@ private struct RelayTranscript: View {
       }
     // A turn that failed says so in place, with what went wrong behind Details. Signed out and a
     // usage limit have their own cards, and a message that moved on to another AI app its held row.
-    if !live, next == nil, run.record.outcome == .stuck, !run.signedOut, run.usageLimit == nil, !run.movedOn {
+    // Never show "could not answer" when there is no error and the assistant already delivered a reply.
+    let hasRealReply = run.error == nil && (
+      !(run.reportedSummary?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
+      || run.transcript.contains {
+        $0.role == "assistant" && $0.notice != true && !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      }
+    )
+    if !live, next == nil, run.record.outcome == .stuck, !run.signedOut, run.usageLimit == nil, !run.movedOn, !hasRealReply {
       TurnFailureLine(words: TurnFailure.couldNotAnswer(speaker?.name ?? face?.name ?? "Serein", reason: run.error,
                                                         app: run.spec.provider.name),
                       cause: run.error.map { AgentPrivacy.redact($0) },
@@ -3287,7 +3299,13 @@ private struct RelayMessages: View {
     // Only the newest brief: the morning prompt reads the same every day.
     let briefAsk: String? = brief.flatMap { brief in shown.last { $0.role == "you" && $0.text == brief.prompt }?.id }
     let trailAfter: Int? = turnStart.map { start in
-      (shown.indices.first { $0 > start && shown[$0].role == "assistant" } ?? shown.count) - 1
+      (shown.indices.first { i in
+        guard i > start, shown[i].role == "assistant" else { return false }
+        if let re = shown[i].re, let target = shown.firstIndex(where: { $0.id == re }), target < start {
+          return false
+        }
+        return true
+      } ?? shown.count) - 1
     }
     return RelayMessageLayout(
       shown: shown, offset: offset, count: messages.count, turnStart: turnStart, trailAfter: trailAfter, above: above,

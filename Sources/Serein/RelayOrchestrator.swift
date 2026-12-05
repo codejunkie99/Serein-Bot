@@ -1494,6 +1494,14 @@ import SereinCore
       return false
     }
     if working {
+      // Background proactive or scheduled routines (e.g. Daily brief) must yield the foreground chat
+      // immediately when the user sends a message, rather than pushing the user into a side seat.
+      if userMessage, !interrupt, !startedByPerson {
+        pending.append(prompt)
+        pendingContext.append((attachments, trail, page, inWindow, userMessage, limitRetry, request))
+        interruptForPending()
+        return true
+      }
       // No queue: the person's plain message takes a side seat now (RelaySideSeats.swift). Files,
       // a page or a screen trail need this chat's own turn, and ⌥Return stops the reply for it.
       if userMessage, !interrupt, attachments.isEmpty, trail == nil, page == nil {

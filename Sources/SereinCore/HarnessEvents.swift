@@ -14,6 +14,9 @@ public enum HarnessEvents {
       let tool = name.components(separatedBy: "serein_browser").last?.trimmingCharacters(in: CharacterSet(charactersIn: "_-.")) ?? name
       return RunNow.browserTool(tool)
     }
+    if RunNow.isSereinTool(n) {
+      return RunNow.browserTool(n)
+    }
     switch n {
     case "read", "read_file", "ls", "list":
       return RunActivity(tool: "read", now: target.isEmpty ? "Reading files" : "Reading \(target)", done: target.isEmpty ? "Read files" : "Read \(target)")

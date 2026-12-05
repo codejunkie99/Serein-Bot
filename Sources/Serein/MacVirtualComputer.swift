@@ -349,6 +349,7 @@ import Virtualization
       "tools": VZSharedDirectory(url: MacRestoreImage.shared.tools, readOnly: true),
     ])
     config.directorySharingDevices = [filesystem]
+    config.socketDevices = [VZVirtioSocketDeviceConfiguration()]
     try config.validate()
     return config
     #else
@@ -615,14 +616,13 @@ import Virtualization
     guard !acting else { throw SereinError.invalid("Wait for the previous virtual Mac step to finish.") }
     acting = true
     defer { acting = false }
-    try await Task.sleep(nanoseconds: 300_000_000)
     try Task.checkCancellation()
     guard admission() == capability, machine?.state == .running, self.display === display else {
       throw SereinError.invalid("The task's access to the virtual Mac changed. Look again before continuing.")
     }
     switch op {
     case "screenshot":
-      if display.wake() { try await Task.sleep(nanoseconds: 300_000_000) }
+      if display.wake() { try await Task.sleep(nanoseconds: 120_000_000) }
       guard admission() == capability else { throw SereinError.invalid("The task no longer has control of the virtual Mac.") }
       return ["png": try display.png().base64EncodedString()]
     case "click":

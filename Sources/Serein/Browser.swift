@@ -600,6 +600,8 @@ struct BrowserTask {
   var securePasses: [String: SecureCard.Pass] = [:]
   /// The repl tool's JavaScript context, kept for the task so values persist between calls.
   var repl: Repl?
+  /// Desktop Code Mode (`mac_repl`) JavaScript context for Mac apps.
+  var macRepl: DesktopRepl?
   /// The tab of the latest call, where a repl program's `page` starts, and the last page each tab
   /// returned, so a program resolves refs the model saw outside it.
   var lastTab: String?
@@ -1487,8 +1489,107 @@ struct BrowserTask {
     if task.allowRelay { RelayOrchestrator.shared?.noteTurnTool(raw, thread: threadID(forTask: id)) }
     // Built-in background browser tabs are available directly to Serein's assistant for silent web work.
     // An assistant may be kept off Mac apps (AssistantScope); only narrows what the task holds.
-    if ["mac_script", "mac_observe", "mac_act", LocalExecution.toolName].contains(raw), let refusal = assistantRefusal(.mac, taskID: id) {
+    if ["mac_script", "mac_observe", "mac_act", "mac_repl", LocalExecution.toolName].contains(raw), let refusal = assistantRefusal(.mac, taskID: id) {
       throw SereinError.invalid(refusal)
+    }
+    if raw == "mac_repl" {
+      guard task.allowMac else { throw SereinError.invalid("Mac automation unavailable") }
+      guard Repl.available, let code = (request["arguments"] as? [String: Any])?["code"] as? String else {
+        throw SereinError.invalid("mac_repl requires code.")
+      }
+      if let waiting = relayTask(id, task)?.macAccessCall(raw, taskID: id) { return ["result": waiting] }
+      let desktopRepl = task.macRepl ?? DesktopRepl(mode: .mac, defaultBackground: MacBackground.enabled)
+      tasks[id]?.macRepl = desktopRepl
+      DesktopEscalator.shared.recordL1Repl()
+      let out = await desktopRepl.run(code) { [weak self] tool, arguments in
+        guard let self, let task = self.tasks[id] else { throw SereinError.invalid("The task ended during this operation") }
+        if tool == "mac_elevate" {
+          let intent = arguments["intent"] as? String ?? ""
+          let req = ProtocolElevation.Request(
+            intent: intent,
+            app: arguments["app"] as? String,
+            url: arguments["url"] as? String,
+            activeConnectors: Set(NativeConnection.allCases.filter { $0.isOn() }.map(\.rawValue)),
+            localCDPPort: arguments["cdp_port"] as? Int,
+            allowShell: task.allowMac
+          )
+          if let plan = ProtocolElevation.route(req) {
+            DesktopEscalator.shared.recordL0Hit()
+            return ["elevated": true, "tier": plan.tier.rawValue, "route": String(describing: plan.route), "estimated_ms": plan.estimatedMs]
+          }
+          return ["elevated": false]
+        }
+        if tool == "jit_run" {
+          guard let wfName = arguments["name"] as? String,
+                let work = RelayOrchestrator.shared?.work,
+                let stored = try? await work.run({ (ledger: WorkLedger) in try ledger.loadWorkflow(named: wfName) }),
+                let wf = try? CompiledWorkflow.fromStored(stored)
+          else { return ["hit": false] }
+          let args = (arguments["args"] as? [String: Any])?.compactMapValues { String(describing: $0) } ?? [:]
+          let runRes = await DesktopJITExecutor.run(
+            workflow: wf,
+            args: args,
+            observe: { [weak self] in
+              guard let self else { throw SereinError.invalid("Browser ended") }
+              _ = try await self.handle(["task": id, "token": task.capability.token, "name": "mac_observe", "arguments": ["app": wf.app]])
+              guard let snap = MacControl.shared.lastSnapshot(for: id) else { throw SereinError.invalid("No snapshot") }
+              return snap
+            },
+            act: { [weak self] action in
+              guard let self else { throw SereinError.invalid("Browser ended") }
+              var actArgs: [String: Any] = ["app": wf.app, "kind": action.kind.rawValue]
+              if let ref = action.ref { actArgs["ref"] = ref }
+              if let text = action.text { actArgs["text"] = text }
+              if let key = action.key { actArgs["key"] = key }
+              if let dir = action.direction { actArgs["direction"] = dir }
+              _ = try await self.handle(["task": id, "token": task.capability.token, "name": "mac_act", "arguments": actArgs])
+            },
+            heal: { step, snap, reason in
+              if let fallback = DesktopGuard(role: step.preGuard.role, labelContains: step.preGuard.label ?? step.preGuard.labelContains).findBestMatch(in: snap) {
+                var act = step.action
+                act.ref = fallback.ref
+                return DesktopJITExecutor.HealedStep(
+                  action: act,
+                  preGuard: DesktopGuard(role: fallback.role, label: fallback.label, anchorKey: fallback.anchorKey),
+                  tier: .l2VisionOCR
+                )
+              }
+              throw SereinError.invalid(reason)
+            },
+            ledger: nil
+          )
+          _ = try? await work.run { (ledger: WorkLedger) in
+            try ledger.recordWorkflowStats(
+              name: wf.name,
+              hitsDelta: runRes.succeeded ? 1 : 0,
+              deoptsDelta: runRes.deoptCount,
+              healsDelta: runRes.healedCount
+            )
+          }
+          DesktopEscalator.shared.recordJIT(runRes)
+          return [
+            "hit": true, "succeeded": runRes.succeeded, "steps": runRes.stepsExecuted,
+            "deopts": runRes.deoptCount, "heals": runRes.healedCount, "elapsed_ms": runRes.elapsedMs,
+          ]
+        }
+        return try await self.handle([
+          "task": id, "token": task.capability.token, "name": tool, "arguments": arguments, "repl": true,
+        ])
+      }
+      if out["error"] == nil, let work = RelayOrchestrator.shared?.work {
+        let traces = desktopRepl.takeTraces()
+        if !traces.isEmpty {
+          Task.detached(priority: .utility) {
+            for item in traces {
+              guard let compiled = DesktopRepl.compileAutoWorkflow(app: item.app, samples: item.samples),
+                    let stored = try? compiled.toStoredWorkflow()
+              else { continue }
+              _ = try? await work.run { (ledger: WorkLedger) in try ledger.saveWorkflow(stored) }
+            }
+          }
+        }
+      }
+      return out
     }
     if raw == LocalExecution.toolName {
       guard task.allowMac else { throw SereinError.invalid("Mac automation unavailable") }

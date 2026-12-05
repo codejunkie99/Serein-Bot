@@ -1527,6 +1527,20 @@ enum TaskMode: String, Codable, CaseIterable, Identifiable {
     syncSelection()
     return cleared
   }
+
+  /// Drops the cached CLI session id for `threadID` so the next turn starts cleanly from the
+  /// saved transcript instead of resuming an aborted or backgrounded CLI session.
+  func clearRemoteSession(for threadID: String) {
+    if let run = hub.latest(for: threadID) { run.remoteID = nil }
+    if conversationID == threadID {
+      remoteID = nil
+      saveConversation()
+    } else if let i = conversations.firstIndex(where: { $0.id == threadID }) {
+      conversations[i].remoteID = nil
+      conversations[i].updatedAt = Date()
+      try? browser?.library.save(conversations, to: "sessions/threads.json")
+    }
+  }
   /// Edit and rerun on the selected thread: `rewind`, then the new words go through `send` like
   /// any message (without the composer's chips). If the send is refused they wait in the composer.
   func rerun(_ messageID: String, text: String) {
@@ -2193,6 +2207,15 @@ extension AgentModel {
       status = "Updating \(target.provider.name)…"
       await update.value
       syncHarnesses()
+    }
+    // Wait briefly for an in-flight UI-tab Auto-route or swap to finish instead of immediately
+    // aborting background Relay/SideSeat dispatches with `choosingWords`.
+    if routing != nil || swapping {
+      let deadline = Date().addingTimeInterval(10.0)
+      while (routing != nil || swapping) && Date() < deadline {
+        try Task.checkCancellation()
+        try await Task.sleep(nanoseconds: 50_000_000)
+      }
     }
     // Everything below runs without suspension.
     try validatePage()

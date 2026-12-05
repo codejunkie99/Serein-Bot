@@ -174,6 +174,7 @@ public enum ComputerPolicy {
 /// machine used as it is (OwnMachinePolicy): theirs, watched by default, every act asked.
 public enum ComputerTools {
   public static let names: Set<String> = [
+    "computer_observe", "computer_repl",
     "computer_screenshot", "computer_click", "computer_type", "computer_key", "computer_scroll", "computer_open_url",
     "computer_run", "computer_tree", "computer_read_file", "computer_send_file", "computer_send_text",
     "computer_set_value", "computer_zoom", "computer_steps", "computer_ask_person",
@@ -220,6 +221,14 @@ public enum ComputerTools {
       + " and return its output (cut at \(ComputerPolicy.outputLimit) characters, \(ComputerPolicy.commandTimeout) seconds at most)."
       + runDetach + common
     let list = [
+      tool(
+        "computer_observe",
+        "Unified DesktopEngine observation of \(place): returns the semantic accessibility tree (when available) or fast on-device OCR text nodes (`ocr:<n>`), structural hash, and optional masked screenshot (`picture: true`)." + common,
+        ["window": string, "ocr": ["type": "boolean"], "picture": ["type": "boolean"]], []),
+      tool(
+        "computer_repl",
+        "Desktop Code Mode for \(place): run a short JavaScript program (`screen.observe()`, `screen.click(...)`, `screen.fill(...)`, `screen.key(...)`, `screen.run(...)`, `screen.runWorkflow(...)`) in one turn instead of single-step loops. Every step still passes all safety and approval gates." + common,
+        ["code": string], ["code"]),
       tool("computer_screenshot", "A picture of \(place)'s screen now, as an image." + common, [:], []),
       tool(
         "computer_click", "Click in \(place) on an element (its ref from computer_tree) or at x, y (pixels in the latest screenshot). button: left (default), right or middle; double true double-clicks." + common,

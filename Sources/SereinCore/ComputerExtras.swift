@@ -310,7 +310,7 @@ public enum ComputerSharedFolder {
 /// Serein checks the shipped copy before it copies one anywhere (`matches`) and the copy inside a
 /// computer at every start (`refusal`); a mismatch refuses the start.
 public enum ComputerPins {
-  public static let helperSHA256 = "7d3144d1f81707af18b0df59cb2885f0742cbb06ac2f4ec7389e18a3f5deadc1"
+  public static let helperSHA256 = "948b143d4fb61671dda93c32aa454e51683428a1dcafef84e97dd788e1fa76b3"
   public static let startSHA256 = "ea826bb5a5e58d221ae1072a5c3dbf10e448b0e0e7c9d96603a4602385138b36"
 
   public struct File: Equatable, Sendable {

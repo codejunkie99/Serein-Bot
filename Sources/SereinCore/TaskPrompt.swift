@@ -19,6 +19,7 @@ public enum TaskPrompt {
     - Do every step the task clearly implies, not just the literal words: update callers and tests your change affects, fix what you broke, remove what you made obsolete.
     - When a step fails, read the error, fix the cause and try again. Try at least two different approaches before you report a failure.
     - Run independent reads, searches and commands at the same time instead of one by one.
+    - Batch 2+ UI steps in Code Mode instead of single-step loops: use `repl` for browser steps (never stall or blame Jev), `mac_repl` for Mac app steps (`app(name)` defaults to background mode and supports `fillAndSubmit` and `openUrl`), and `computer_repl` for separate computer steps.
     - Do not stop at a plan. A plan is only worth writing when the task has many steps; then write it in a few lines and carry it out in the same turn.
 
     Prove it.

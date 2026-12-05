@@ -41,6 +41,7 @@ import SereinCore
   private var log: [String] = [], logSize = 0
   /// The tab the program used last: agents pass it to finish as result_tab.
   private var tab: String?
+  private var timerTask: Task<Void, Never>?
 
   init() { context = makeContext() }
 
@@ -56,9 +57,10 @@ import SereinCore
     let (context, run) = (self.context!, self.run)
     return await withCheckedContinuation { continuation in
       pending = continuation
-      Task { @MainActor [weak self] in
+      timerTask?.cancel()
+      timerTask = Task { @MainActor [weak self] in
         try? await Task.sleep(nanoseconds: UInt64(Self.hard * 1_000_000_000))
-        guard let self, self.run == run else { return }
+        guard let self, !Task.isCancelled, self.run == run else { return }
         self.finish(nil, "Time is up after \(Int(Self.hard)) s.", nil)
       }
       context.evaluateScript("__tabID = \(jsonString(tab ?? NSNull())); __tabList = \(jsonString(tabs)); __seed(\(jsonString(pages)))")
@@ -179,6 +181,8 @@ import SereinCore
   private func finish(_ value: String?, _ error: String?, _ page: String?) {
     guard let pending else { return }
     self.pending = nil
+    timerTask?.cancel()
+    timerTask = nil
     call = nil
     var out: [String: Any] = ["steps": steps, "seconds": (Date().timeIntervalSince(started) * 10).rounded() / 10]
     if let tab { out["tab"] = tab }

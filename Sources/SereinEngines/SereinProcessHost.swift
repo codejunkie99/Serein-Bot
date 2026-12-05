@@ -85,7 +85,7 @@ private final class HostedCLI: HostedProcess, @unchecked Sendable {
     pgid = process.processIdentifier
     stderr.fileHandleForReading.readabilityHandler = { [weak self] handle in
       let data = handle.availableData
-      guard let self else { return }
+      guard let self else { handle.readabilityHandler = nil; return }
       if data.isEmpty { handle.readabilityHandler = nil; return }
       self.lock.withLock {
         self.stderrTail.append(data)
@@ -103,6 +103,10 @@ private final class HostedCLI: HostedProcess, @unchecked Sendable {
       records.release(pid)
       self?.finish(status: done.terminationStatus, signaled: done.terminationReason == .uncaughtSignal)
     }
+  }
+
+  deinit {
+    watch.cancel()
   }
 
   private func finish(status: Int32, signaled: Bool) {

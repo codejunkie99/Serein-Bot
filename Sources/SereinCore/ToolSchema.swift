@@ -20,7 +20,14 @@ public enum ToolSchema {
   /// mac_observe; with `background` (Settings › Privacy › Mac permissions › Let assistants work in the
   /// background is on) it also offers `background` and `window`.
   public static func macObserveDefinition(background: Bool) -> [String: Any] {
-    var properties: [String: Any] = ["app": ["type": "string"], "picture": ["type": "boolean"]]
+    var properties: [String: Any] = [
+      "app": ["type": "string"],
+      "picture": ["type": "boolean"],
+      "compact": ["type": "boolean"],
+      "compact_only": ["type": "boolean"],
+      "ocr": ["type": "boolean"],
+      "force": ["type": "boolean"],
+    ]
     if background {
       properties["background"] = ["type": "boolean"]
       properties["window"] = ["type": "string"]
@@ -28,11 +35,11 @@ public enum ToolSchema {
     return [
       "name": "mac_observe",
       "description":
-        "Look at an app on the person's actual Mac, separate from Serein's virtual computer: give app (its name, such as Notes or Finder) to get its front window title and the controls in it (buttons, fields, menus, text) with refs; omit app to list the running apps. picture=true adds a screenshot of that window. "
+        "Look at an app on the person's actual Mac, separate from Serein's virtual computer: give app (its name, such as Notes or Finder) to get its front window title and the controls in it (buttons, fields, menus, text) with refs; omit app to list the running apps. picture=true adds a screenshot of that window. compact=true adds 1-line ARIA controls + structural diff; compact_only=true omits the verbose controls array. ocr=true forces on-device Vision OCR into screen_text (also auto-runs on canvas apps like Google Docs, Figma, and PDFs); force=true bypasses the AX event cache. "
         + (background
           ? "background=true works in that app while the user keeps using the Mac: the window may stay behind others, window picks one of its windows by title, and the first time in a task the user allows the app on a card. "
           : "")
-        + "Needs Accessibility access for Serein (and Screen Recording for pictures). Refs expire on the next observe or act.",
+        + "Needs Accessibility access for Serein (and Screen Recording for pictures). For 2+ Mac app steps, batch them in mac_repl instead of single-step observe/act loops.",
       "inputSchema": [
         "type": "object",
         "properties": properties,
@@ -44,18 +51,23 @@ public enum ToolSchema {
   public static func macActDefinition(background: Bool) -> [String: Any] {
     var properties: [String: Any] = [
       "app": ["type": "string"], "kind": ["type": "string"], "ref": ["type": "string"],
-      "text": ["type": "string"], "key": ["type": "string"], "direction": ["type": "string"],
+      "to_ref": ["type": "string"], "text": ["type": "string"], "key": ["type": "string"],
+      "direction": ["type": "string"], "path": ["type": "string"],
+      "option": ["type": "string"], "replace": ["type": "boolean"],
+      "read_tooltip": ["type": "boolean"], "observe_after": ["type": "boolean"],
       "x": ["type": "number"], "y": ["type": "number"],
+      "to_x": ["type": "number"], "to_y": ["type": "number"],
+      "duration_ms": ["type": "number"],
     ]
     if background { properties["background"] = ["type": "boolean"] }
     return [
       "name": "mac_act",
       "description":
-        "Act on an app on the person's actual Mac, separate from Serein's virtual computer, one step at a time: kind=click|type|key|scroll with app and a ref from the latest mac_observe (or x,y on screen for click). type replaces a field with text; key sends one key such as Return, Escape, Tab, Down or Cmd-S; scroll takes direction up|down. "
+        "Act on an app on the person's actual Mac, separate from Serein's virtual computer, one step at a time: kind=click|type|key|scroll|menu_bar|drag|hover|select_option with app and a ref from the latest mac_observe (or x,y on screen for click/drag/hover). type replaces a field with text; select_option picks option in a PopUpButton/ComboBox; key sends one key such as Return, Escape, Tab, Down or Cmd-S; scroll takes direction up|down; menu_bar takes path (e.g. 'File > Export...'); drag takes ref + to_ref (or x,y + to_x,to_y). "
         + (background
-          ? "background=true acts in the window last observed with background=true without moving the pointer or bringing the app forward: click presses a ref, type replaces a text field's text through Accessibility (in a multi-line text area it adds the text at an empty cursor), key needs the ref of the focused control and goes only to that app while that control still has focus, scroll, and also confirm, increment, decrement, menu (shows a ref's menu) and select (a row). Clicks at x,y and anything the app offers no background way to do answer that they need the foreground. "
+          ? "background=true acts in the window last observed with background=true without moving the pointer or bringing the app forward: click presses a ref, type replaces a text field's text through Accessibility (or inserts into a text area), select_option picks a PopUpButton/ComboBox item, key sends a key to the app's PID, scroll, menu_bar, and also confirm, increment, decrement, menu (shows a ref's menu) and select (a row). Clicks at x,y, hover, and drag answer that they need the foreground. "
           : "")
-        + "The user approves every action before it happens. A type step into a control marked secure (password, code or card) asks the user in a secure card and Serein fills it; your text is dropped. Observe again before reporting.",
+        + "The user approves every action before it happens. A type step into a control marked secure (password, code or card) asks the user in a secure card and Serein fills it; your text is dropped. Returns inline structural delta and sheet_controls when UI changes. For 2+ Mac app steps, batch them in mac_repl instead of calling mac_act repeatedly.",
       "inputSchema": [
         "type": "object",
         "properties": properties,
@@ -65,10 +77,25 @@ public enum ToolSchema {
   }
   /// Every Mac tool an Anywhere task gets, without background work.
   public static var macTools: [[String: Any]] { macToolSet(background: false) }
+  /// Desktop Code Mode (`mac_repl`) for Mac apps: runs a bounded JS program over `app(name)`
+  /// (`observe`, `diff`, `click`, `fill`, `key`, `menu`, `drag`, `hover`, `getByRole`, `waitFor`, `assert`, `elevate`, `runWorkflow`).
+  public static var macReplTool: [String: Any] {
+    [
+      "name": "mac_repl",
+      "description":
+        "Batch 2+ Mac app steps in one JS turn (defaults to background=true; pass app(name, {background:false}) for foreground hover/drag/tooltip). Supports a.state(), a.observe(), a.compact(), a.readScreen(), a.readPages(maxPages), a.fillForm(fields, {submit}), a.select(target, option), a.check(target, bool), a.click(target), a.fill(target, text), a.fillAndSubmit(target, text), a.clickIfPresent(target), a.hover(target, {observe, tooltip}), a.tooltip(target), a.rows(), a.selectRow(match), a.windows(), a.window(title), a.waitForSheet(), a.waitForGone(target), a.actions(), a.read(), a.within({x,y,w,h}), a.diff(), cdp(port), runWorkflow('name', args). Example: const a = app('Notes'); await a.fillForm({Title:'Hi'}, {submit:'Save'});",
+      "inputSchema": [
+        "type": "object",
+        "properties": ["code": ["type": "string"]],
+        "required": ["code"],
+        "additionalProperties": false,
+      ],
+    ]
+  }
   /// Every Mac tool an Anywhere task gets; background work only while its setting is on (the
   /// helper flag `--mac-background`), so the model is never told of a mode that is refused.
   public static func macToolSet(background: Bool) -> [[String: Any]] {
-    [macTool, macObserveDefinition(background: background), macActDefinition(background: background)]
+    [macTool, macObserveDefinition(background: background), macActDefinition(background: background), macReplTool]
   }
   /// The browser helper's tools for its arguments: the `--flag` words the app starts
   /// serein-browser-mcp with (Agent) and the helper reads (BrowserMCP), so both list the same
@@ -119,7 +146,22 @@ public enum ToolSchema {
     // Mail and Messages (Marketplace › On this Mac), for Serein's own run; the host checks each call.
     if args.contains("--relay") { list += Connections.tools(args) }
     // Serein's computer (ComputerTools): only for an assistant that may use it; the host checks every call.
-    if args.contains("--computer") { list += ComputerTools.tools(own: args.contains("--computer-own"), mac: args.contains("--computer-mac")) }
+    if args.contains("--computer") {
+      let singleStepComputerTools: Set<String> = [
+        "computer_observe", "computer_screenshot", "computer_click", "computer_type",
+        "computer_key", "computer_scroll", "computer_open_url", "computer_tree",
+        "computer_set_value", "computer_zoom",
+      ]
+      let steer = " For 2+ steps, batch them in computer_repl instead of single-step calls."
+      list += ComputerTools.tools(own: args.contains("--computer-own"), mac: args.contains("--computer-mac")).map { tool in
+        guard let name = tool["name"] as? String, singleStepComputerTools.contains(name),
+              let description = tool["description"] as? String
+        else { return tool }
+        var updated = tool
+        updated["description"] = description + steer
+        return updated
+      }
+    }
     return list
   }
   /// `finish` for a run with no tabs (Serein's own assistant on a Mac).

@@ -57,6 +57,14 @@ extension RelayOrchestrator {
     post.re = record.mention?.post ?? Self.handoffPostID(record.id)
     if case .byPerson = record.mention {} else { post.mentions = [record.from] }
     let result = record.result ?? (record.state == .expired ? "It waited a day for a free seat and never ran. Ask again." : "")
+    if record.side == .busy, record.state == .done,
+       record.task.count < 60,
+       result.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(
+         record.task.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
+    {
+      // Prevent a side seat with sparse context from echoing the user's short prompt back as an assistant reply.
+      return true
+    }
     if let words = channelWords(result, personal: agent.readsPersonal(thread: record.threadID), into: origin,
                                 limit: record.side == nil ? Self.channelCap : HandoffLedger.resultLimit) {
       post.text = words
