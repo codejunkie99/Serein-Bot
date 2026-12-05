@@ -202,7 +202,8 @@ import SwiftUI
       guard let stamp = first.sourceVersion else {
         // Codex removes a completed turn from its active list. Its saved native id still
         // identifies the report; the file's timestamp below prevents reading a newer turn.
-        return event.sessionID.hasPrefix("codex:")
+        // Antigravity lists a chat only while it runs, so a finished one has gone too.
+        return (event.sessionID.hasPrefix("codex:") || event.sessionID.hasPrefix(Self.antigravityPrefix))
           && !ExternalSessionStore.shared.sessions.contains { $0.id == event.sessionID }
       }
       return ExternalSessionStore.shared.sessions.contains {
@@ -230,6 +231,7 @@ import SwiftUI
         held[index].reel = report.reel
         held[index].reported = true
         held[index].parts = report.parts
+        if held[index].title == nil { held[index].title = report.title }
         if let reel = report.reel {
           ReportReelMaker.remember(reel, project: event.folder, library: relay.browser.library)
         }
@@ -318,8 +320,9 @@ import SwiftUI
   /// project during the turn. Nil when its transcript cannot be read in time or says nothing. The
   /// chat's own pictures never show: they are often the person's screenshots, and not news.
   static func report(_ event: SessionStatusTracker.Event, browser: BrowserModel, finishedAt: Date? = nil) async
-    -> (text: String, reel: ReportReel?, parts: CompletionExplanation.Parts?)?
+    -> (text: String, reel: ReportReel?, parts: CompletionExplanation.Parts?, title: String?)?
   {
+    if event.sessionID.hasPrefix(antigravityPrefix) { return await antigravityReport(event, browser: browser, finishedAt: finishedAt) }
     let current = ExternalSessionStore.shared.sessions.first { $0.id == event.sessionID }
     let session: ExternalSession
     if let current {
@@ -357,11 +360,35 @@ import SwiftUI
     let evidence = CompletionExplanation.Evidence(request: request, answer: answer, activities: activities, goalState: session.goal)
     guard let explained = await CompletionNarrator.explained(evidence, app: event.app, folder: event.folder,
       agent: RelayOrchestrator.shared?.agent) else { return nil }
-    guard let parts = explained else { return ("", nil, nil) }
+    guard let parts = explained else { return ("", nil, nil, nil) }
     let reel = await ReportReelMaker.make(
       app: event.app, project: event.folder, cwd: session.cwd, since: event.startedAt, until: Date(),
       activities: activities, library: browser.library)
-    return (parts.text, reel, parts)
+    return (parts.text, reel, parts, nil)
+  }
+
+  static let antigravityPrefix = HarnessDriver.antigravity.rawValue + ":"
+
+  /// A finished Antigravity chat, told as the others are: its last turn comes from Antigravity's
+  /// own index (`SessionHistory.antigravityTurn`), as it keeps no transcript file Serein reads.
+  /// Antigravity records no tool steps there, so the reel has only git's figures. Nil when the
+  /// person has written again since it finished (a newer turn), or it says nothing.
+  private static func antigravityReport(_ event: SessionStatusTracker.Event, browser: BrowserModel, finishedAt: Date?) async
+    -> (text: String, reel: ReportReel?, parts: CompletionExplanation.Parts?, title: String?)?
+  {
+    let id = String(event.sessionID.dropFirst(antigravityPrefix.count))
+    let db = SessionHistory.Roots(home: NSHomeDirectory(), environment: ProcessInfo.processInfo.environment).antigravityDB
+    let reading = Task.detached(priority: .userInitiated) { SessionHistory.antigravityTurn(db: db, id: id) }
+    guard let turn = await reading.value else { return nil }
+    if let finishedAt, let input = turn.lastInput, input > finishedAt { return nil }
+    let evidence = CompletionExplanation.Evidence(request: turn.request, answer: turn.answer, activities: [], goalState: nil)
+    guard let explained = await CompletionNarrator.explained(evidence, app: event.app, folder: event.folder,
+      agent: RelayOrchestrator.shared?.agent) else { return nil }
+    guard let parts = explained else { return ("", nil, nil, turn.title) }
+    let reel = await ReportReelMaker.make(
+      app: event.app, project: event.folder, cwd: turn.cwd, since: event.startedAt, until: Date(),
+      activities: [], library: browser.library)
+    return (parts.text, reel, parts, turn.title)
   }
 
   private func scheduleWake() {
