@@ -69,14 +69,20 @@ public struct FreshRead: Sendable {
   public let cut: Bool
   public let commandWindow: Bool
   public let degraded: Bool
+  /// Whole but for a table too large to walk, its cells (DriverCalls.treeRows): read whole for
+  /// steps, cut for a picture or a secure card's fill (`whole`).
+  public let grid: Bool
+  /// Read whole to its last row: what a picture's mask and a secure card's fill need.
+  public var whole: Bool { !cut && !grid }
 
-  public init(pid: Int, window: Int, rows: [DriverCalls.Row], cut: Bool, degraded: Bool = false, app: String = "") {
-    commandWindow = BoxFloor.runsAnything(app: app, rows: rows, cut: cut)
+  public init(pid: Int, window: Int, rows: [DriverCalls.Row], cut: Bool, degraded: Bool = false, app: String = "", grid: Bool = false) {
+    commandWindow = BoxFloor.runsAnything(app: app, rows: rows, cut: cut || grid)
     self.pid = pid
     self.window = window
     self.rows = rows
     self.cut = cut
     self.degraded = degraded
+    self.grid = grid
     var at: [Int: Int] = [:]
     for (i, row) in rows.enumerated() { if let index = row.index, at[index] == nil { at[index] = i } }
     let up = rows.map { $0.parent.flatMap { at[$0] } }
@@ -204,7 +210,7 @@ public struct FreshRead: Sendable {
   /// text of a field with a label of its own. nil when one of them has no place, or when `values`
   /// holds and the read is cut or has no tree: a value may show where no row says.
   public func secretPlaces(values: Bool) -> [DriverCalls.Row.Frame]? {
-    if values && (cut || degraded) { return nil }
+    if values && (!whole || degraded) { return nil }
     var out: [DriverCalls.Row.Frame] = []
     for (i, row) in rows.enumerated()
     where BoxFloor.takesText(row) && (values || BoxFloor.secret(row)) || row.label.contains(AgentPrivacy.replacement) {
@@ -298,6 +304,9 @@ public struct ElementTable: Sendable {
       let head = "window " + DriverCalls.quoted(display(window.title)) + " (" + display(window.app) + ")"
       var off: [String] = []
       shown.append(head)
+      if fresh.grid {
+        shown.append("  (its sheet's cells are not listed: reach a cell by its address in the Name Box or by x, y, then type in the Input line or the cell)")
+      }
       var seen: [String: Int] = [:]
       for (i, row) in fresh.rows.enumerated() where fresh.levels[i] <= depth {
         let key = row.role + "\u{0}" + row.label
@@ -652,7 +661,7 @@ public enum BoxFloor {
     }
     let free = { (j: Int) in
       role(j) == "page tab" ? read.up[j].map { role($0) == "page tab list" } == true
-        : runsOnCheckout.contains(role(j)) || presses(read.rows[j]) && (ApprovalGate.commitsNothing(read.rows[j].label) || browses(j))
+        : runsOnCheckout.contains(role(j)) || presses(read.rows[j]) && (ApprovalGate.commitsNothing(read.rows[j].label) || closesOnly(read.rows[j]) || browses(j))
     }
     return free(i) || textRoles.contains(role(i)) && read.up[i].map(free) == true
   }
@@ -662,8 +671,25 @@ public enum BoxFloor {
     let row = read.rows[i]
     if let only = personOnly("click", row) { return stop(only, row) }
     if pays(row) { return .askPerson(.pay) }
-    return read.checkout && presses(row) && !ApprovalGate.commitsNothing(row.label) ? .askPerson(.pay) : nil
+    return read.checkout && presses(row) && !ApprovalGate.commitsNothing(row.label) && !closesOnly(row) ? .askPerson(.pay) : nil
   }
+  /// A press whose whole label only closes or dismisses what it sits in (a preview, a dialog, a
+  /// document's window): it pays nothing, as Cancel pays nothing, so a window that shows a price
+  /// (an invoice opened to read) lets it run. A label that pays itself is judged first.
+  static func closesOnly(_ row: DriverCalls.Row) -> Bool {
+    let label = row.label.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression).lowercased()
+      .trimmingCharacters(in: CharacterSet(charactersIn: " .!×✕✖").union(.whitespacesAndNewlines))
+    guard !paysOwn(row) else { return false }
+    if label == "close" || label == "dismiss" { return true }
+    // Close and up to two words naming what it closes (Close attachment, Close print preview);
+    // one that may name a deal or money is judged as any other press.
+    let words = label.split(separator: " ").map(String.init)
+    return (2...3).contains(words.count) && words[0] == "close" && !words.dropFirst().contains(where: closeNever.contains)
+  }
+  static let closeNever: Set<String> = [
+    "account", "order", "orders", "deal", "sale", "purchase", "transaction", "payment", "payments", "invoice", "checkout",
+    "and", "&", "pay", "buy", "confirm", "submit", "send", "out", "all",
+  ]
   /// Return on row i: on anything but a field a press, and in card details or a window that pays
   /// a submit.
   static func enter(_ i: Int, _ read: FreshRead) -> Stop? {

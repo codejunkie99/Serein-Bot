@@ -13,7 +13,7 @@ public struct StepGuard: Sendable {
   public enum Kind: Sendable, Equatable { case look, screenAct, other }
   static let looks: Set<String> = ["computer_screenshot", "computer_tree", "computer_zoom"]
   static let screenActs: Set<String> = [
-    "computer_click", "computer_type", "computer_key", "computer_scroll", "computer_set_value", "computer_steps", "computer_open_url",
+    "computer_click", "computer_type", "computer_key", "computer_scroll", "computer_set_value", "computer_steps", "computer_open_url", "computer_drag",
     "computer_run",
   ]
   public static func kind(_ tool: String) -> Kind {
@@ -28,7 +28,7 @@ public struct StepGuard: Sendable {
   /// An uncut read of a window: a CAPTCHA the person had there that it no longer shows is gone, so
   /// a new one in its place asks again.
   public mutating func saw(_ read: FreshRead) {
-    guard !read.cut else { return }
+    guard read.whole else { return }
     let shown = read.botChecks, window = "\(read.window)\u{0}"
     hadChecks = hadChecks.filter { !$0.hasPrefix(window) || shown.contains($0) }
   }

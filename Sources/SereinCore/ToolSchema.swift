@@ -150,7 +150,7 @@ public enum ToolSchema {
       let singleStepComputerTools: Set<String> = [
         "computer_observe", "computer_screenshot", "computer_click", "computer_type",
         "computer_key", "computer_scroll", "computer_open_url", "computer_tree",
-        "computer_set_value", "computer_zoom",
+        "computer_set_value", "computer_zoom", "computer_drag",
       ]
       let steer = " For 2+ steps, batch them in computer_repl instead of single-step calls."
       list += ComputerTools.tools(own: args.contains("--computer-own"), mac: args.contains("--computer-mac")).map { tool in

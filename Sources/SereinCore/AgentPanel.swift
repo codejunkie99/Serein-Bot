@@ -175,7 +175,7 @@ public enum RunNow {
     "messages_recent", "messages_read", "messages_send",
     "mac_observe", "mac_act", "mac_repl", "mac_script", "mac_run",
     "computer_observe", "computer_repl", "computer_run", "computer_screenshot", "computer_tree",
-    "computer_click", "computer_type", "computer_key", "computer_scroll", "computer_steps",
+    "computer_click", "computer_type", "computer_key", "computer_scroll", "computer_steps", "computer_drag",
     "computer_read_file", "computer_send_file", "computer_send_text", "computer_set_value", "computer_zoom",
     "computer_open_url", "computer_ask_person",
     "agent_status", "agent_run", "agent_send", "agent_wait", "agent_stop",

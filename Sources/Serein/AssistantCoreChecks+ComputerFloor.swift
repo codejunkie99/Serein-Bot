@@ -26,6 +26,19 @@ extension AssistantCoreChecks {
         try check(stop == (pays ? .askPerson(.pay) : nil), "Checkout press with \(labels) under \(layout)")
       }
     }
+    // An invoice opened to read shows a price: its Close pays nothing, as Cancel pays nothing;
+    // Pay, an unknown press and a Close that names a price still ask.
+    for (label, asks) in [("Close", false), ("close.", false), ("Dismiss", false), ("Close Document", false), ("Close attachment", false), ("Close print preview", false), ("Close order", true), ("Close the deal now", true),
+                          ("Pay now", true), ("Continue", true), ("Close and pay", true), ("Close $275.00", true)] {
+      let rows: [DriverCalls.Row] = [
+        .init(depth: 0, role: "frame", label: "NAR-773.txt", frame: nil, index: 0),
+        .init(depth: 1, role: "label", label: "TOTAL DUE $275.00", frame: nil, index: 1, parent: 0),
+        .init(depth: 1, role: "push button", label: label, frame: nil, index: 2, parent: 0),
+      ]
+      let read = FreshRead(pid: 1, window: 1, rows: rows, cut: false)
+      try check(read.checkout && (BoxFloor.judge(press: 2, in: read)?.stop == .askPerson(.pay)) == asks,
+                "A press on '\(label)' in a window with a price \(asks ? "asks" : "runs")")
+    }
   }
   static func computerImageChallenge(_ check: Check) throws {
     for illustration in [true, false] {

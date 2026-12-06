@@ -28,7 +28,7 @@ import SereinCore
   ]
   static let computerTools: Set<String> = [
     "computer_observe", "computer_tree", "computer_screenshot", "computer_click", "computer_type",
-    "computer_key", "computer_scroll", "computer_set_value", "computer_run", "computer_open_url",
+    "computer_key", "computer_scroll", "computer_set_value", "computer_run", "computer_open_url", "computer_drag",
     "jit_run", "jit_compile",
   ]
 
@@ -997,6 +997,7 @@ import SereinCore
       fill: (el, text) => __tool('computer_type', typeof el === 'string' ? { element: el, text: String(text) } : { ...el, text: String(text) }),
       key: key => __tool('computer_key', { key: String(key) }),
       scroll: (o = {}) => __tool('computer_scroll', o),
+      drag: (from, to, o = {}) => __tool('computer_drag', { from_x: from.x, from_y: from.y, to_x: to.x, to_y: to.y, ...o }),
       run: command => __tool('computer_run', { command: String(command) }),
       openUrl: url => __tool('computer_open_url', { url: String(url) }),
       runWorkflow: (name, args = {}) => __tool('jit_run', { name: String(name), args }),

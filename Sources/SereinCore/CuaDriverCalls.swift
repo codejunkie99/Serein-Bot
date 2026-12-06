@@ -56,6 +56,22 @@ public enum DriverCalls {
     if let capture, validCapture(capture) { fields["capture_id"] = capture }
     return input(.click, fields)
   }
+  /// A press at (from_x, from_y), a move and a release at (to_x, to_y), in desktop points: one held
+  /// gesture on the pointer (Cua Driver's desktop drag), for lists reordered by dragging, sliders
+  /// and drop targets. nil for a point off the screen or an unknown button.
+  public static func drag(_ a: [String: Any]) -> Call? {
+    guard let fromX = coordinate(a["from_x"], below: ComputerPolicy.screenWidth), let fromY = coordinate(a["from_y"], below: ComputerPolicy.screenHeight),
+      let toX = coordinate(a["to_x"], below: ComputerPolicy.screenWidth), let toY = coordinate(a["to_y"], below: ComputerPolicy.screenHeight)
+    else { return nil }
+    let button = String(describing: a["button"] ?? "left").lowercased()
+    guard ["left", "middle", "right"].contains(button) else { return nil }
+    // A slow, many-step move: toolkits start a drag only after the pointer has moved a few pixels
+    // while held, and drop targets highlight on motion.
+    return Call(tool: .drag, arguments: [
+      "scope": "desktop", "from_x": fromX, "from_y": fromY, "to_x": toX, "to_y": toY, "button": button,
+      "duration_ms": 700, "steps": 28,
+    ])
+  }
   /// Text typed where the keyboard focus is: 1 to 8,000 characters.
   public static func type(_ text: String) -> Call? {
     guard !text.isEmpty, text.count <= 8_000 else { return nil }
@@ -346,7 +362,9 @@ public enum DriverCalls {
   /// A `get_window_state` answer's rows (its elements, each followed by the display-only
   /// observations inside it), whether its walk stopped short or left frames out, and whether the
   /// app gave no real tree (`degraded`: Chromium with its accessibility off); nil for another shape.
-  public static func treeRows(_ answer: DriverWire.ToolAnswer) -> (rows: [Row], cut: Bool, degraded: Bool)? {
+  /// A web page's own rows (Chromium, Electron, WebKit): a page's script may act on any row.
+  static let webRoles: Set<String> = ["document web", "document frame"]
+  public static func treeRows(_ answer: DriverWire.ToolAnswer) -> (rows: [Row], cut: Bool, degraded: Bool, grid: Bool)? {
     guard !answer.isError, let structured = answer.structured, DriverWire.integer(structured["window_id"]) != nil else { return nil }
     func list(_ key: String) -> [[String: Any]]? {
       guard let value = structured[key], !(value is NSNull) else { return [] }
@@ -376,10 +394,20 @@ public enum DriverCalls {
       && !zip(rows, rows.dropFirst()).contains { ApprovalGate.pricedAcrossRows($0.label, $1.label) }
     guard let safe = grouped(rows, flatPanel: flatPanel) else { return nil }
     let degraded = structured["degraded"] as? Bool == true
-    let cut = structured["truncated"] as? Bool == true || structured["elements_complete"] as? Bool == false
+    // A spreadsheet's sheet (LibreOffice Calc) reports every cell of the sheet as its child, in the
+    // billions, and Cua Driver never expands a container that large: the walk is otherwise whole
+    // (`huge_container` is its reason only when nothing else stopped it). In a native app's
+    // window that shows a table, and is no web page, that read is whole for steps (`grid`): the
+    // table's own row is judged where a click lands, and the cells it holds are no press. A
+    // picture still takes it as cut (FreshRead.whole).
+    let grid = structured["truncation_reason"] as? String == "huge_container"
+      && structured["bounds_complete"] as? Bool == true && !degraded
+      && entries.count <= treeElements && notes.count <= treeElements
+      && safe.contains { $0.role.lowercased() == "table" } && !safe.contains { webRoles.contains($0.role.lowercased()) }
+    let cut = !grid && (structured["truncated"] as? Bool == true || structured["elements_complete"] as? Bool == false
       || structured["bounds_complete"] as? Bool == false || degraded
-      || entries.count > treeElements || notes.count > treeElements
-    return (safe, cut, degraded)
+      || entries.count > treeElements || notes.count > treeElements)
+    return (safe, cut, degraded, grid)
   }
   /// Observations and addressable children are reported separately, not necessarily in paint order.
   /// Do not use a checksum on one guessed ordering to clear fragments of a possible card.
