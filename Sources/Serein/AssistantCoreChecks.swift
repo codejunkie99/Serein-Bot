@@ -20,6 +20,7 @@ enum AssistantCoreChecks {
     ("bubbles", AssistantCoreChecks.bubbles),
     ("builtInSetup", AssistantCoreChecks.builtInSetup),
     ("macComputer", AssistantCoreChecks.macComputer),
+    ("desktopEngine", AssistantCoreChecks.desktopEngine),
     ("barWork", AssistantCoreChecks.barWork),
     ("workspaceSignals", AssistantCoreChecks.workspaceSignals),
     ("stepLabels", AssistantCoreChecks.stepLabels),

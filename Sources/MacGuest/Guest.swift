@@ -68,7 +68,7 @@ final class GuestRuntime: NSObject {
                     }
                 } catch { stderr(error.localizedDescription) }
                 if Date().timeIntervalSince(lastUpdateCheck) > 30 { lastUpdateCheck = Date(); GuestBootstrap.updateFromSharedTools(tools) }
-                try? await Task.sleep(nanoseconds: Date().timeIntervalSince(lastRequest) < 3 ? 3_000_000 : 40_000_000)
+                try? await Task.sleep(nanoseconds: Date().timeIntervalSince(lastRequest) < 3 ? 1_000_000 : 20_000_000)
             }
         }
     }
@@ -215,6 +215,33 @@ final class GuestRuntime: NSObject {
                       ["https", "http"].contains(url.scheme?.lowercased() ?? ""), url.host != nil,
                       url.user == nil, url.password == nil else { throw MacGuestFailure("Invalid website address") }
                 guard NSWorkspace.shared.open(url) else { throw MacGuestFailure("The guest browser could not open the address") }
+            case "ax_tree":
+                guard AXIsProcessTrusted() else {
+                    values = ["ax_unavailable": "true"]
+                    break
+                }
+                guard let frontApp = NSWorkspace.shared.frontmostApplication else {
+                    values = ["ax_unavailable": "true"]
+                    break
+                }
+                let pid = frontApp.processIdentifier
+                DesktopAX.enableWebAccessibility(pid: pid)
+                let root = AXUIElementCreateApplication(pid)
+                guard let window = DesktopAX.frontWindow(root) else {
+                    values = ["ax_unavailable": "true"]
+                    break
+                }
+                let walked = DesktopAX.walk(window)
+                let snapshot = DesktopSnapshot(
+                    target: .macGuest,
+                    app: frontApp.localizedName ?? "",
+                    window: DesktopAX.string(window, kAXTitleAttribute) ?? "",
+                    pid: pid,
+                    nodes: walked.nodes,
+                    truncated: walked.truncated
+                )
+                let data = try JSONEncoder().encode(snapshot)
+                values = ["snapshot_json": String(decoding: data, as: UTF8.self)]
             case "key":
                 try requireAccessibility()
                 try press(request.arguments["key"] ?? "")

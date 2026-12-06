@@ -61,6 +61,7 @@ public enum DriverWire {
     case getWindowState = "get_window_state"
     case zoom
     case setValue = "set_value"
+    case drag
   }
   /// Tools and arguments Serein never sends, whatever later code asks (checked by `call`).
   public static let neverTools = [
@@ -160,6 +161,7 @@ public enum DriverWire {
     case .listWindows: return ["on_screen_only"]
     case .getWindowState: return ["pid", "window_id", "max_elements", "timeout_ms", "include_screenshot", "tree_format"]
     case .zoom: return ["window_id", "x1", "y1", "x2", "y2"]
+    case .drag: return ["scope", "from_x", "from_y", "to_x", "to_y", "button", "duration_ms", "steps"]
     }
   }
   /// Why the driver's `tools/list` result does not offer what Serein calls, or nil: every Tool by

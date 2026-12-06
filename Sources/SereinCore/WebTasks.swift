@@ -268,6 +268,7 @@ public struct AgentStep: Codable, Equatable, Identifiable {
       return "Typed in Serein's computer" + (HandBack.containsCardNumber(text) ? " a number" : quoted("text"))
     case "computer_key": return "Pressed " + (arguments["key"] as? String ?? "a key") + " in Serein's computer"
     case "computer_scroll": return "Scrolled in Serein's computer"
+    case "computer_drag": return "Dragged in Serein's computer"
     case "computer_open_url": return "Opened " + host("url") + " in Serein's computer"
     case "computer_run": return "Ran a command in Serein's computer"
     case "computer_tree": return "Read the screen of Serein's computer"

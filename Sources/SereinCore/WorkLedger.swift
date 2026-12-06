@@ -171,6 +171,7 @@ public final class WorkLedger: @unchecked Sendable {
     do {
       try Self.exec(opened, Self.schema)
       try Self.exec(opened, Self.guards())
+      try Self.exec(opened, Self.jitSchema)
       try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
     } catch {
       sqlite3_close(opened)
@@ -541,5 +542,151 @@ public final class WorkLedger: @unchecked Sendable {
     var view = String.UnicodeScalarView()
     view.append(contentsOf: scalars.prefix(limit))
     return String(view)
+  }
+
+  // MARK: Tracing JIT compiled workflows (`jit_workflows` table in work.sqlite)
+
+  public struct StoredWorkflow: Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var target: String
+    public var app: String
+    public var argsJSON: String
+    public var stepsJSON: String
+    public var source: String
+    public var hits: Int
+    public var deopts: Int
+    public var heals: Int
+  }
+
+  private static let jitSchema = """
+    CREATE TABLE IF NOT EXISTS jit_workflows (
+      id TEXT PRIMARY KEY,
+      name TEXT UNIQUE NOT NULL,
+      target TEXT NOT NULL,
+      app TEXT NOT NULL,
+      args_json TEXT NOT NULL,
+      steps_json TEXT NOT NULL,
+      source TEXT NOT NULL,
+      hits INTEGER NOT NULL DEFAULT 0,
+      deopts INTEGER NOT NULL DEFAULT 0,
+      heals INTEGER NOT NULL DEFAULT 0,
+      created_at REAL NOT NULL,
+      updated_at REAL NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS jit_workflows_app_idx ON jit_workflows (app);
+    """
+
+  public func saveWorkflow(_ wf: StoredWorkflow, now: Date = Date()) throws {
+    lock.lock()
+    defer { lock.unlock() }
+    let sql = """
+      INSERT INTO jit_workflows (id, name, target, app, args_json, steps_json, source, hits, deopts, heals, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ON CONFLICT(name) DO UPDATE SET
+        target = excluded.target,
+        app = excluded.app,
+        args_json = excluded.args_json,
+        steps_json = excluded.steps_json,
+        source = excluded.source,
+        updated_at = excluded.updated_at;
+      """
+    let stmt = try statement(sql)
+    defer { sqlite3_reset(stmt) }
+    bind(wf.id, at: 1, in: stmt)
+    bind(wf.name, at: 2, in: stmt)
+    bind(wf.target, at: 3, in: stmt)
+    bind(wf.app, at: 4, in: stmt)
+    bind(wf.argsJSON, at: 5, in: stmt)
+    bind(wf.stepsJSON, at: 6, in: stmt)
+    bind(wf.source, at: 7, in: stmt)
+    sqlite3_bind_int64(stmt, 8, Int64(wf.hits))
+    sqlite3_bind_int64(stmt, 9, Int64(wf.deopts))
+    sqlite3_bind_int64(stmt, 10, Int64(wf.heals))
+    sqlite3_bind_double(stmt, 11, now.timeIntervalSince1970)
+    sqlite3_bind_double(stmt, 12, now.timeIntervalSince1970)
+    guard sqlite3_step(stmt) == SQLITE_DONE else {
+      throw SereinError.invalid("Cannot save compiled workflow")
+    }
+  }
+
+  public func loadWorkflow(named name: String) throws -> StoredWorkflow? {
+    lock.lock()
+    defer { lock.unlock() }
+    let sql = "SELECT id, name, target, app, args_json, steps_json, source, hits, deopts, heals FROM jit_workflows WHERE name = ? LIMIT 1;"
+    let stmt = try statement(sql)
+    defer { sqlite3_reset(stmt) }
+    bind(name, at: 1, in: stmt)
+    guard sqlite3_step(stmt) == SQLITE_ROW else { return nil }
+    return StoredWorkflow(
+      id: Self.text(stmt, 0) ?? "",
+      name: Self.text(stmt, 1) ?? "",
+      target: Self.text(stmt, 2) ?? "",
+      app: Self.text(stmt, 3) ?? "",
+      argsJSON: Self.text(stmt, 4) ?? "[]",
+      stepsJSON: Self.text(stmt, 5) ?? "[]",
+      source: Self.text(stmt, 6) ?? "trace",
+      hits: Int(sqlite3_column_int64(stmt, 7)),
+      deopts: Int(sqlite3_column_int64(stmt, 8)),
+      heals: Int(sqlite3_column_int64(stmt, 9))
+    )
+  }
+
+  public func listWorkflows(app: String? = nil) throws -> [StoredWorkflow] {
+    lock.lock()
+    defer { lock.unlock() }
+    let sql = app == nil
+      ? "SELECT id, name, target, app, args_json, steps_json, source, hits, deopts, heals FROM jit_workflows ORDER BY updated_at DESC LIMIT 200;"
+      : "SELECT id, name, target, app, args_json, steps_json, source, hits, deopts, heals FROM jit_workflows WHERE LOWER(app) = LOWER(?) ORDER BY updated_at DESC LIMIT 200;"
+    let stmt = try statement(sql)
+    defer { sqlite3_reset(stmt) }
+    if let app { bind(app, at: 1, in: stmt) }
+    var out: [StoredWorkflow] = []
+    while sqlite3_step(stmt) == SQLITE_ROW {
+      out.append(StoredWorkflow(
+        id: Self.text(stmt, 0) ?? "",
+        name: Self.text(stmt, 1) ?? "",
+        target: Self.text(stmt, 2) ?? "",
+        app: Self.text(stmt, 3) ?? "",
+        argsJSON: Self.text(stmt, 4) ?? "[]",
+        stepsJSON: Self.text(stmt, 5) ?? "[]",
+        source: Self.text(stmt, 6) ?? "trace",
+        hits: Int(sqlite3_column_int64(stmt, 7)),
+        deopts: Int(sqlite3_column_int64(stmt, 8)),
+        heals: Int(sqlite3_column_int64(stmt, 9))
+      ))
+    }
+    return out
+  }
+
+  public func recordWorkflowStats(
+    name: String,
+    hitsDelta: Int = 0,
+    deoptsDelta: Int = 0,
+    healsDelta: Int = 0,
+    updatedStepsJSON: String? = nil,
+    now: Date = Date()
+  ) throws {
+    lock.lock()
+    defer { lock.unlock() }
+    let sql = updatedStepsJSON != nil
+      ? "UPDATE jit_workflows SET hits = hits + ?, deopts = deopts + ?, heals = heals + ?, steps_json = ?, updated_at = ? WHERE name = ?;"
+      : "UPDATE jit_workflows SET hits = hits + ?, deopts = deopts + ?, heals = heals + ?, updated_at = ? WHERE name = ?;"
+    let stmt = try statement(sql)
+    defer { sqlite3_reset(stmt) }
+    sqlite3_bind_int64(stmt, 1, Int64(hitsDelta))
+    sqlite3_bind_int64(stmt, 2, Int64(deoptsDelta))
+    sqlite3_bind_int64(stmt, 3, Int64(healsDelta))
+    if let updatedStepsJSON {
+      bind(updatedStepsJSON, at: 4, in: stmt)
+      sqlite3_bind_double(stmt, 5, now.timeIntervalSince1970)
+      bind(name, at: 6, in: stmt)
+    } else {
+      sqlite3_bind_double(stmt, 4, now.timeIntervalSince1970)
+      bind(name, at: 5, in: stmt)
+    }
+    guard sqlite3_step(stmt) == SQLITE_DONE else {
+      throw SereinError.invalid("Cannot update compiled workflow stats")
+    }
   }
 }

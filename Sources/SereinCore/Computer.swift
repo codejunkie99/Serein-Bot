@@ -174,14 +174,15 @@ public enum ComputerPolicy {
 /// machine used as it is (OwnMachinePolicy): theirs, watched by default, every act asked.
 public enum ComputerTools {
   public static let names: Set<String> = [
+    "computer_observe", "computer_repl",
     "computer_screenshot", "computer_click", "computer_type", "computer_key", "computer_scroll", "computer_open_url",
     "computer_run", "computer_tree", "computer_read_file", "computer_send_file", "computer_send_text",
-    "computer_set_value", "computer_zoom", "computer_steps", "computer_ask_person",
+    "computer_set_value", "computer_zoom", "computer_steps", "computer_ask_person", "computer_drag",
   ]
   /// Serein's own computers only: not the person's machine as it is, not the virtual Mac.
-  public static let boxOnly: Set<String> = ["computer_set_value", "computer_zoom", "computer_steps", "computer_ask_person"]
+  public static let boxOnly: Set<String> = ["computer_set_value", "computer_zoom", "computer_steps", "computer_ask_person", "computer_drag"]
   public static let stepsLimit = 8
-  public static let stepTools = ["click", "type", "key", "scroll", "set_value"]
+  public static let stepTools = ["click", "type", "key", "scroll", "set_value", "drag"]
   public static func unchanged(since seconds: Int?) -> [String: Any] {
     ["unchanged": true, "text": "The screen is unchanged since the picture you got " + (seconds.map { "\($0) seconds ago" } ?? "last") + "."]
   }
@@ -220,6 +221,14 @@ public enum ComputerTools {
       + " and return its output (cut at \(ComputerPolicy.outputLimit) characters, \(ComputerPolicy.commandTimeout) seconds at most)."
       + runDetach + common
     let list = [
+      tool(
+        "computer_observe",
+        "Unified DesktopEngine observation of \(place): returns the semantic accessibility tree (when available) or fast on-device OCR text nodes (`ocr:<n>`), structural hash, and optional masked screenshot (`picture: true`)." + common,
+        ["window": string, "ocr": ["type": "boolean"], "picture": ["type": "boolean"]], []),
+      tool(
+        "computer_repl",
+        "Desktop Code Mode for \(place): run a short JavaScript program (`screen.observe()`, `screen.click(...)`, `screen.fill(...)`, `screen.key(...)`, `screen.run(...)`, `screen.runWorkflow(...)`) in one turn instead of single-step loops. Every step still passes all safety and approval gates." + common,
+        ["code": string], ["code"]),
       tool("computer_screenshot", "A picture of \(place)'s screen now, as an image." + common, [:], []),
       tool(
         "computer_click", "Click in \(place) on an element (its ref from computer_tree) or at x, y (pixels in the latest screenshot). button: left (default), right or middle; double true double-clicks." + common,
@@ -231,6 +240,9 @@ public enum ComputerTools {
       tool(
         "computer_scroll", "Scroll in \(place) over an element (its ref from computer_tree) or at x, y: direction up or down, amount in notches (default 3)." + common,
         ["element": string, "x": number, "y": number, "direction": string, "amount": integer], []),
+      tool(
+        "computer_drag", "Press at from_x, from_y in \(place), move there held and release at to_x, to_y (pixels in the latest screenshot): to reorder a list by dragging, move a slider or drop on a target. button: left (default), right or middle. Each end is checked as a click there is." + common,
+        ["from_x": number, "from_y": number, "to_x": number, "to_y": number, "button": string], ["from_x", "from_y", "to_x", "to_y"]),
       tool("computer_open_url", openDescription, ["url": string], ["url"]),
       tool("computer_run", runDescription, runFields, ["command"]),
       tool(
@@ -250,7 +262,7 @@ public enum ComputerTools {
         ["element": string, "value": string], ["element", "value"]),
       tool("computer_zoom", "A close-up picture of one element in \(place): element is its ref from computer_tree." + common, ["element": string], ["element"]),
       tool(
-        "computer_steps", "Up to \(stepsLimit) screen steps in \(place) in order, each as its own tool would take it: tool is click, type, key, scroll or set_value, with that tool's arguments. It stops at the first that fails. look (tree, screenshot or none, default tree) is what comes back at the end." + common,
+        "computer_steps", "Up to \(stepsLimit) screen steps in \(place) in order, each as its own tool would take it: tool is click, type, key, scroll, set_value or drag, with that tool's arguments. It stops at the first that fails. look (tree, screenshot or none, default tree) is what comes back at the end." + common,
         ["steps": ["type": "array", "items": ["type": "object"]], "look": string], ["steps"]),
       tool(
         "computer_ask_person", "Ask the user to take control of \(place) for a step only they can do there; reason is one short sentence for them. Returns at once; screen steps wait until Serein says they handed it back." + common,

@@ -162,6 +162,12 @@ import SwiftUI
     }
     let recipe = Recipe(name: name, start: start, steps: kept)
     try RecipeBook.shared.save(recipe)
+    if let work = RelayOrchestrator.shared?.work {
+      let compiled = DesktopJITCompiler.compile(recipe: recipe)
+      if let stored = try? compiled.toStoredWorkflow() {
+        Task { _ = try? await work.run { (ledger: WorkLedger) in try ledger.saveWorkflow(stored) } }
+      }
+    }
     browser?.notice = "Saved the recipe “\(recipe.name.trimmingCharacters(in: .whitespacesAndNewlines))”. Ask Serein to run it, or run it from Settings › Assistants › Recipes and shortcuts."
     reset()
   }

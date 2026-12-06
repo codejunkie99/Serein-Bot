@@ -1109,7 +1109,15 @@ import SereinCore
       guard task == nil || mac.isInstalled else {
         throw SereinError.invalid("The virtual Mac needs its one-time setup. Open the computer panel and choose Set up macOS.")
       }
-      if !mac.isRunning { computer.state = .starting }
+      if !mac.isRunning {
+        let activeMacVMs = computers.values.filter {
+          $0.id != computer.id && $0.place == .macOS && ($0.state == .running || $0.state == .starting)
+        }.count
+        if activeMacVMs >= MacComputerPolicy.maxConcurrentMacVMs {
+          throw SereinError.invalid("At most \(MacComputerPolicy.maxConcurrentMacVMs) macOS virtual machines can run at once. Pause another virtual Mac first.")
+        }
+        computer.state = .starting
+      }
       do {
         _ = try await mac.start()
         computer.lastUsed = Date()
@@ -1742,6 +1750,37 @@ import SereinCore
     let helper = computer.helper
     func fenced(_ text: String) -> String { PageFence.fence(UntrustedText.escape(UntrustedText.capped(AgentPrivacy.redact(text)))) }
     switch name {
+    case "computer_observe":
+      if computer.carriesDriver {
+        var tree = try await perform("computer_tree", a, task: id, computer: computer, browser: browser, pictureStep: nil)
+        if a["picture"] as? Bool == true {
+          let shot = try await perform("computer_screenshot", [:], task: id, computer: computer, browser: browser, pictureStep: nil)
+          if let content = shot["content"] { tree["content"] = content }
+        }
+        return tree
+      }
+      // Virtual Mac or helper-only host: capture masked frame + run L2 Apple Vision OCR (`ocr:<n>`).
+      var obs: [String: Any] = ["target": computer.place.rawValue, "controls": [] as [[String: Any]]]
+      let shot = try await perform("computer_screenshot", [:], task: id, computer: computer, browser: browser, pictureStep: nil)
+      if a["ocr"] as? Bool != false, let screen = computer.screen, let cg = screen.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+        let frame = CGRect(x: 0, y: 0, width: ComputerPolicy.screenWidth, height: ComputerPolicy.screenHeight)
+        if let ocr = try? await DesktopOCR.recognize(cgImage: cg, windowFrame: frame) {
+          DesktopEscalator.shared.recordOCR()
+          obs["controls"] = ocr.nodes.map(\.dictionary)
+          obs["ocr_ms"] = (ocr.elapsedMs * 10).rounded() / 10
+        }
+      }
+      if a["picture"] as? Bool == true, let content = shot["content"] { obs["content"] = content }
+      return obs
+    case "computer_repl":
+      guard Repl.available, let code = a["code"] as? String else {
+        throw SereinError.invalid("computer_repl requires code.")
+      }
+      DesktopEscalator.shared.recordL1Repl()
+      let repl = DesktopRepl(mode: .computer)
+      return await repl.run(code) { tool, args in
+        try await self.call(tool, args, task: id, browser: browser)
+      }
     case "computer_screenshot":
       let shot = try await screenCall(computer, "screenshot", timeout: 20)
       try refuseSecrets(shot, computer: computer)

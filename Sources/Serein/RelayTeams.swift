@@ -241,6 +241,19 @@ extension RelayOrchestrator {
     if handoffLedger.records.first(where: { $0.id == record.id })?.posted == false { updateHandoff(record.id) { $0.posted = true } }
     return true
   }
+  /// Cleanly truncates a handoff result to `limit` characters at the last newline or whitespace boundary
+  /// instead of slicing the start of the reply with `.suffix(...)`.
+  private func cleanPrefix(_ text: String, limit: Int) -> String {
+    guard text.count > limit else { return text }
+    let budget = max(1, limit - 1)
+    let cut = String(text.prefix(budget))
+    if let boundary = cut.lastIndex(where: { $0 == "\n" || $0.isWhitespace }),
+       cut.distance(from: cut.startIndex, to: boundary) > budget / 2
+    {
+      return String(cut[..<boundary]).trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+    }
+    return cut.trimmingCharacters(in: .whitespacesAndNewlines) + "…"
+  }
   /// A hand-off ends, done or failed, announced once (a failure notifies). `report` false keeps
   /// it from starting a turn in the asking chat (one lost to a relaunch is only announced). Its
   /// post is owed until it is in the chat: a busy chat that a quit closes posts it at the next launch.
@@ -249,7 +262,7 @@ extension RelayOrchestrator {
     updateHandoff(id) {
       $0.state = state
       $0.finishedAt = Date()
-      $0.result = result.map { String($0.suffix(HandoffLedger.resultLimit)) }
+      $0.result = result.map { cleanPrefix($0, limit: HandoffLedger.resultLimit) }
       $0.posted = false
     }
     if let closed = handoffLedger.records.first(where: { $0.id == id }) {
@@ -544,7 +557,10 @@ extension RelayOrchestrator {
     guard run.spec.initiator == .handoff else { return false }
     // Its hand-off ended before its run did (Stop Everything): nothing is left to close or tell.
     guard let record = handoffLedger.running(thread: run.spec.threadID) else { return true }
-    let lastReply = run.reportedSummary ?? run.transcript.last(where: { $0.role == "assistant" && !$0.text.isEmpty })?.text ?? ""
+    let transcriptReply = run.transcript.last(where: { $0.role == "assistant" && $0.notice != true && !$0.text.isEmpty })?.text
+    let lastReply = record.side != nil
+      ? (transcriptReply ?? run.reportedSummary ?? "")
+      : (run.reportedSummary ?? transcriptReply ?? "")
     let outcome = run.record.outcome
     // "@Writer can you…" in its reply tags Writer, whose turn it then waits for (`GroupTurn`).
     // A swarm seat's words never post in the chat.
@@ -568,7 +584,7 @@ extension RelayOrchestrator {
     let report = record.packet.map {
       reportOnce(HandoffReport(handoff: record.id, packet: $0, state: state, summary: lastReply, byHost: true), record: record)
     }
-    let reply = report.map { $0.byHost ? lastReply : $0.summary } ?? lastReply
+    let reply = (record.side == nil ? report.map { $0.byHost ? lastReply : $0.summary } : nil) ?? lastReply
     switch (outcome, report?.state ?? state) {
     case (.done, .done): closeHandoff(record.id, .done, result: reply)
     case (.stopped, _): closeHandoff(record.id, .failed, result: HandoffLedger.stoppedWords)

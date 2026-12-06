@@ -25,7 +25,7 @@ public actor Engines {
   private var recordsReady = false
   private var reaping = false
   private var shutDown = false
-  private var ladders: [Task<Void, Never>] = []
+  private var ladders: [UUID: Task<Void, Never>] = [:]
   /// Generations whose session's wire is still being read, and the exits waiting for it.
   private var wiresOpen: Set<Int> = []
   private var exitsWaiting: [Int: CheckedContinuation<Void, Never>] = [:]
@@ -241,9 +241,7 @@ public actor Engines {
   public func stop(_ thread: ThreadKey) {
     guard let slot = slots[thread] else { return }
     if slot.opening {
-      slot.stopAsked = true
-      // A handshake can take seconds: end the process now rather than after it.
-      if let process = slot.process { track(process, ladder: slot.driver.stopLadder) }
+      stopOpening(slot)
     } else {
       feed(thread, slot.generation, .interrupt)
     }
@@ -254,7 +252,7 @@ public actor Engines {
   public func close(_ thread: ThreadKey) {
     guards.removeValue(forKey: thread)?.stop()
     guard let slot = slots[thread] else { return }
-    if slot.opening { slot.stopAsked = true } else { feed(thread, slot.generation, .shutdown) }
+    if slot.opening { stopOpening(slot) } else { feed(thread, slot.generation, .shutdown) }
   }
 
   /// Cached per binary (path, inode, change time, size), so a reinstall is probed again.
@@ -272,12 +270,18 @@ public actor Engines {
     guard !shutDown else { return }
     shutDown = true
     for (thread, slot) in slots {
-      if slot.opening { slot.stopAsked = true } else { feed(thread, slot.generation, .shutdown) }
+      if slot.opening { stopOpening(slot) } else { feed(thread, slot.generation, .shutdown) }
     }
-    for ladder in ladders { await ladder.value }
+    for ladder in ladders.values { await ladder.value }
     for shellGuard in guards.values { shellGuard.stop() }
     guards = [:]
     records.removeAll()
+  }
+
+  private func stopOpening(_ slot: Slot) {
+    slot.stopAsked = true
+    // A handshake can take seconds: end the process now rather than waiting for it to finish.
+    if let process = slot.process { track(process, ladder: slot.driver.stopLadder) }
   }
 
   /// At launch: ends the CLI groups a crashed Serein left, matched by its run tag.
@@ -377,6 +381,7 @@ public actor Engines {
         }
       }
     case .runStopLadder(let steps):
+      slot.stopAsked = true
       guard let process = slot.process else {
         let session = slot.session
         Task { await session?.cancel(); self.feed(thread, generation, .stopped) }
@@ -466,12 +471,14 @@ public actor Engines {
     _ process: EngineProcess, ladder: [StopStep], first: (@Sendable () async -> Void)? = nil,
     then: (@Sendable () async -> Void)? = nil
   ) {
+    let id = UUID()
     let sleep = sleep
-    ladders.append(Task {
+    ladders[id] = Task {
       await first?()
       await StopLadder.run(ladder, on: process.hosted, sleep: sleep)
       await then?()
-    })
+      self.ladders.removeValue(forKey: id)
+    }
   }
 
   private func watchExit(_ thread: ThreadKey, _ generation: Int, _ process: EngineProcess) {

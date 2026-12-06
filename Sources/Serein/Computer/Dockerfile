@@ -11,7 +11,7 @@ LABEL serein.computer=image
 # The SHA-256 of the helper and start script copied below, as this Serein pins them (ComputerPins):
 # Serein checks both files inside at every start, and a desktop on the person's own machine is
 # built again when its image carries other pins.
-LABEL serein.computer.pins="helper=7d3144d1f81707af18b0df59cb2885f0742cbb06ac2f4ec7389e18a3f5deadc1 start=ea826bb5a5e58d221ae1072a5c3dbf10e448b0e0e7c9d96603a4602385138b36"
+LABEL serein.computer.pins="helper=948b143d4fb61671dda93c32aa454e51683428a1dcafef84e97dd788e1fa76b3 start=ea826bb5a5e58d221ae1072a5c3dbf10e448b0e0e7c9d96603a4602385138b36"
 ENV DEBIAN_FRONTEND=noninteractive
 # The desktop (XFCE on a virtual X display), the browser, and what the helper needs: the
 # accessibility bus and its Python binding, xdotool for the pointer and keys, scrot for the

@@ -19,6 +19,8 @@ public enum MacComputerPolicy {
   /// a chat used it, and turning the network on says so.
   public static func takesPrivateChats(internet: Bool) -> Bool { true }
   public static let heldPrivateWarning = " Chats that read your private files, mail or Mac apps have used this Mac, so what they left on it could leave too."
+  /// Apple Virtualization Framework enforces a hard limit of 2 concurrent macOS VMs per Mac.
+  public static let maxConcurrentMacVMs = 2
   public static let diskBytes: UInt64 = 64 * 1_073_741_824
   public static let minimumFreeBytes: Int64 = 60 * 1_073_741_824
   public static let guestBundleID = "pro.serein.computer-guest"
@@ -32,7 +34,7 @@ public enum MacComputerPolicy {
   /// Shell and files, answered by the guest app (MacGuestShell).
   public static let shellTools: Set<String> = ["computer_run", "computer_read_file", "computer_send_file"]
   /// Every computer tool the virtual Mac answers.
-  public static let tools: Set<String> = screenTools.union(shellTools)
+  public static let tools: Set<String> = screenTools.union(shellTools).union(["computer_observe", "computer_repl"])
   public static let unsupportedTool = "This virtual Mac supports screenshots, clicks, typing, keys, scrolling, opening websites, shell commands and reading or sending files. Accessibility trees are not available in this Mac yet."
 
   public static func directory(root: URL, assistantID: String) -> URL? {

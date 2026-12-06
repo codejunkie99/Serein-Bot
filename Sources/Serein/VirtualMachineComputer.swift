@@ -834,3 +834,77 @@ struct VirtualMachineScreen: NSViewRepresentable {
     }
   }
 }
+
+/// APFS Copy-on-Write (`clonefile(2)`) primitives and L3 CoW VM transaction helpers.
+enum APFSCoW {
+  /// Clones `source` to `destination` using APFS O(1) `clonefile(2)` and returns elapsed ms.
+  @discardableResult
+  static func cloneFile(from source: URL, to destination: URL) throws -> Double {
+    let start = DispatchTime.now().uptimeNanoseconds
+    if FileManager.default.fileExists(atPath: destination.path) {
+      try FileManager.default.removeItem(at: destination)
+    }
+    guard Darwin.clonefile(source.path, destination.path, 0) == 0 else {
+      throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+    }
+    return Double(DispatchTime.now().uptimeNanoseconds - start) / 1_000_000.0
+  }
+}
+
+extension VirtualMachineComputer {
+  struct CoWTransaction {
+    let id: String
+    let diskBackup: URL
+    let stateBackup: URL
+    let hardwareBackup: URL
+    let forkElapsedMs: Double
+  }
+
+  /// Begins a speculative L3 CoW transaction (< 50 ms APFS clonefile + state save).
+  func beginSpeculativeTransaction() async throws -> CoWTransaction {
+    guard isSetUp else { throw SereinError.invalid("Serein's built-in computer is not set up yet.") }
+    let txID = UUID().uuidString.prefix(8)
+    let diskBackup = file("tx-\(txID).img")
+    let stateBackup = file("tx-\(txID).vzvmsave")
+    let hardwareBackup = file("tx-\(txID).json")
+    var forkMs = 0.0
+    if let vm = machine, vm.state == .running {
+      try await Self.result { vm.pause(completionHandler: $0) }
+      do {
+        if canSave { try await save(vm, to: stateBackup, hardware: hardwareBackup) }
+        forkMs = try APFSCoW.cloneFile(from: disk, to: diskBackup)
+      } catch {
+        try? await Self.result { vm.resume(completionHandler: $0) }
+        throw error
+      }
+      try await Self.result { vm.resume(completionHandler: $0) }
+    } else {
+      forkMs = try APFSCoW.cloneFile(from: disk, to: diskBackup)
+    }
+    return CoWTransaction(
+      id: String(txID),
+      diskBackup: diskBackup,
+      stateBackup: stateBackup,
+      hardwareBackup: hardwareBackup,
+      forkElapsedMs: forkMs
+    )
+  }
+
+  func commitTransaction(_ tx: CoWTransaction) {
+    removeSaved(tx.diskBackup, tx.stateBackup, tx.hardwareBackup)
+  }
+
+  /// Rolls back a failed L3 speculative transaction using the APFS clone and saved VM state.
+  func rollbackTransaction(_ tx: CoWTransaction) async throws {
+    if let vm = machine {
+      machine = nil
+      try? await stop(vm)
+    }
+    _ = try APFSCoW.cloneFile(from: tx.diskBackup, to: disk)
+    if fm.fileExists(atPath: tx.stateBackup.path), fm.fileExists(atPath: tx.hardwareBackup.path) {
+      _ = try? APFSCoW.cloneFile(from: tx.stateBackup, to: resumeState)
+      _ = try? APFSCoW.cloneFile(from: tx.hardwareBackup, to: resumeHardware)
+    }
+    removeSaved(tx.diskBackup, tx.stateBackup, tx.hardwareBackup)
+  }
+}

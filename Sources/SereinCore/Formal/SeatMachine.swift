@@ -16,6 +16,16 @@ struct SeatWorld: Codable, Equatable {
   var sent: [String] = []
   /// The chat's own turn, answering one message.
   var front: Front?
+  /// Cached remote CLI session id on the chat thread (cleared when a long turn moves to background).
+  var threadRemoteID: String?
+  /// Each running side seat's own remote CLI session id (`seat-r<N>`).
+  var seatRemoteIDs: [String: String] = [:]
+  /// Visible same-owner spinners in the UI (foreground + non-suppressed side-seat spinners).
+  var visibleSpinners: Int {
+    let fg = front != nil ? 1 : 0
+    let bg = front != nil ? 0 : (seated > 0 ? 1 : 0)
+    return fg + bg
+  }
   var ledger = HandoffLedger()
   var delegated = 0
   /// Posts a busy chat holds until its turn ends (`deliverAnswer` into `desk.facts`): a relaunch loses them.
@@ -50,7 +60,12 @@ struct SeatWorld: Codable, Equatable {
     row.side = side
     let starts = free
     ledger.admit(row, now: Self.t0)
-    if starts { ledger.records[ledger.records.count - 1].state = .running } else { notices.append(message) }
+    if starts {
+      ledger.records[ledger.records.count - 1].state = .running
+      seatRemoteIDs[row.id] = row.threadID
+    } else {
+      notices.append(message)
+    }
   }
   /// `postReport` through `channelPost`: once in the chat; held while the chat's turn runs.
   mutating func post(_ id: String) -> Bool {
@@ -87,18 +102,29 @@ struct SeatWorld: Codable, Equatable {
         let m = "m\(w.sent.count)"
         step("person sends \(m)") { n in
           n.sent.append(m)
-          if n.front == nil { n.front = Front(message: m) } else { n.seat(m, .busy) }
+          if n.front == nil {
+            n.front = Front(message: m)
+            if n.threadRemoteID == nil { n.threadRemoteID = "front-" + m }
+          } else {
+            n.seat(m, .busy)
+          }
         }
       }
       for (i, r) in w.ledger.records.enumerated() {
         // startWaitingHandoffs: a side seat starts only under the cap.
-        if r.state == .waiting, w.free { step("seat \(r.id) starts") { $0.ledger.records[i].state = .running } }
+        if r.state == .waiting, w.free {
+          step("seat \(r.id) starts") { n in
+            n.ledger.records[i].state = .running
+            n.seatRemoteIDs[r.id] = r.threadID
+          }
+        }
         // finishHandoff → closeHandoff: saved closed, its post owed.
         if r.state == .running {
           step("seat \(r.id) ends") { n in
             n.ledger.records[i].state = .done
             n.ledger.records[i].result = "answer"
             n.ledger.records[i].posted = false
+            n.seatRemoteIDs.removeValue(forKey: r.id)
           }
         }
         // landReport from closeHandoff, the sweep's owed posts, or deliverHandoffReports' claim.
@@ -131,6 +157,7 @@ struct SeatWorld: Codable, Equatable {
         if f.moved {
           step("moved turn on \(f.message) stops") { n in
             n.front = nil
+            n.threadRemoteID = nil
             n.land()
           }
         }
@@ -149,6 +176,13 @@ struct SeatWorld: Codable, Equatable {
             n.ledger.records[i].state = .failed
             n.ledger.records[i].result = "Serein closed while it worked, so it did not finish."
             n.ledger.records[i].posted = false
+            n.seatRemoteIDs.removeValue(forKey: n.ledger.records[i].id)
+          }
+          // If the relaunch interrupted a moved turn before clearRemoteSession landed, clear stale threadRemoteID.
+          if let remote = n.threadRemoteID,
+             n.ledger.records.contains(where: { $0.side == .background && "front-" + ($0.mention?.post ?? "") == remote })
+          {
+            n.threadRemoteID = nil
           }
         }
       }
@@ -188,6 +222,15 @@ enum SeatMachine {
         }),
         ("a report is claimed only once it is in the chat", { w in
           w.ledger.records.allSatisfy { $0.reported != true || w.chat.contains(HandoffReport.postID($0.id)) }
+        }),
+        ("threadRemoteID session isolation holds across moved turns and side seats", { w in
+          let movedRemotes = Set(w.ledger.records.filter { $0.side == .background }.compactMap { $0.mention?.post }.map { "front-" + $0 })
+          let movedCleared = w.front != nil || !(w.threadRemoteID.map(movedRemotes.contains) ?? false)
+          let noCollision = w.threadRemoteID.map { !w.seatRemoteIDs.values.contains($0) } ?? true
+          return movedCleared && noCollision
+        }),
+        ("single owner spinner invariant holds", { w in
+          w.visibleSpinners <= 1
         }),
       ],
       transitions: [

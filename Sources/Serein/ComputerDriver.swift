@@ -325,7 +325,7 @@ final class DriverChannel {
     let call = DriverCalls.windowState(pid: pid, window: window, picture: picture)
     let answer = try await (observer ?? channel).call(call.tool, call.arguments, timeout: 40)
     guard DriverWire.integer(answer.structured?["window_id"]) == window, let menus = DriverCalls.completePopups(answer), let rows = DriverCalls.treeRows(answer) else { throw SereinError.invalid(Self.failure(call.tool, answer)) }
-    let read = FreshRead(pid: pid, window: window, rows: rows.rows, cut: rows.cut, degraded: rows.degraded, app: answer.structured?["app_name"] as? String ?? apps[pid] ?? "")
+    let read = FreshRead(pid: pid, window: window, rows: rows.rows, cut: rows.cut, degraded: rows.degraded, app: answer.structured?["app_name"] as? String ?? apps[pid] ?? "", grid: rows.grid)
     for menu in menus { popups[menu.id] = ((popups[menu.id]?.pids ?? []).union([menu.pid ?? pid]), menu.bounds) }
     saw?(read)
     return (read, DriverCalls.windowBounds(answer))
@@ -429,7 +429,8 @@ final class DriverChannel {
   /// Where a picture may show a value of the person's, window by window (FreshRead.secretPlaces),
   /// nil if any window could not be read whole or a private place could not be located.
   private func secrets(_ all: Reads) -> [(window: Int, places: [DriverCalls.Row.Frame])]? {
-    guard all.whole, !all.pidless else { return nil }
+    // A sheet too large to walk (FreshRead.grid) may show a value anywhere in its cells.
+    guard all.whole, !all.pidless, !all.reads.contains(where: { $0.read.grid && !BoxFloor.bare($0.window, $0.read) }) else { return nil }
     let shown = values(), reads = all.reads.filter { !BoxFloor.bare($0.window, $0.read) }.map(\.read)
     var out: [(window: Int, places: [DriverCalls.Row.Frame])] = []
     for read in reads {
@@ -590,6 +591,26 @@ final class DriverChannel {
     }
   }
 
+  /// A model drag from (from_x, from_y) to (to_x, to_y) of the latest picture, in desktop points
+  /// (as a click with no capture): in one slot, judged where it is pressed and where it is
+  /// released (`landing`, a click's floor at each end), then the gesture.
+  func drag(_ a: [String: Any], _ facts: BoxFloor.Facts) async throws -> BoxFloor.Stopped? {
+    guard let call = DriverCalls.drag(a), let fx = call.arguments["from_x"] as? Int, let fy = call.arguments["from_y"] as? Int,
+      let tx = call.arguments["to_x"] as? Int, let ty = call.arguments["to_y"] as? Int
+    else {
+      throw SereinError.invalid("from_x, from_y, to_x and to_y must be on the screen, and button is left, middle or right.")
+    }
+    capture = nil
+    return try await serially {
+      let (pressed, from) = try await self.landing(fx, fy, known: nil, facts)
+      if let pressed { return pressed }
+      let (released, to) = try await self.landing(tx, ty, known: nil, facts)
+      if let released { return released }
+      self.notePopup(try await self.act(call, timeout: 30), pids: Array(Set(from + to)))
+      return nil
+    }
+  }
+
   /// An input landing at desktop point x, y, by element or by x, y: every window `list_windows`
   /// puts there and an open popup, read whole (`known`, the element's own read, is not read
   /// again), and the floor on every row there in every one of them; with the processes read. A
@@ -656,7 +677,7 @@ final class DriverChannel {
         else { throw SereinError.invalid(Self.failure(call.tool, answer)) }
         let bounds = DriverCalls.windowBounds(answer) ?? menu.bounds
         open.append((DriverCalls.Window(id: id, pid: pid, title: "menu", app: "popup", bounds: bounds),
-                     FreshRead(pid: pid, window: id, rows: rows.rows, cut: rows.cut, app: answer.structured?["app_name"] as? String ?? apps[pid] ?? "")))
+                     FreshRead(pid: pid, window: id, rows: rows.rows, cut: rows.cut, app: answer.structured?["app_name"] as? String ?? apps[pid] ?? "", grid: rows.grid)))
         found = true
         break
       }
@@ -676,7 +697,7 @@ final class DriverChannel {
       defer { observer.close() }
       let read = try await self.read(pid: target.pid, window: target.window, observer: observer).read
       guard try await self.openPopups(observer: observer).isEmpty else { return false }
-      guard !read.cut, let token = target.row.token, let i = read.find(target),
+      guard read.whole, let token = target.row.token, let i = read.find(target),
         read.rows[i].index == target.row.index, read.rows[i].frame == target.row.frame, BoxFloor.judge(.type(""), at: i, in: read)?.stop == stop else {
         return false
       }
@@ -702,7 +723,7 @@ final class DriverChannel {
       let near = { (f: DriverCalls.Row.Frame) in
         f.x - pad < frame.x + frame.width && frame.x < f.x + f.width + pad && f.y - pad < frame.y + frame.height && frame.y < f.y + f.height + pad
       }
-      guard !before.cut, !now.read.cut, let secrets = now.read.secretPlaces(values: self.values()), !secrets.contains(where: near),
+      guard before.whole, now.read.whole, let secrets = now.read.secretPlaces(values: self.values()), !secrets.contains(where: near),
         !now.read.rows.contains(where: { $0.filled && $0.frame.map(near) == true })
       else {
         throw SereinError.invalid("That field holds the person's value, or the element holds such a field, or Serein cannot tell where one shows in its window, so Serein sends no picture of it. Zoom into a smaller element, or go on from computer_tree.")
@@ -716,7 +737,7 @@ final class DriverChannel {
       guard let picture = DriverCalls.zoomPicture(answer) else { throw SereinError.invalid(Self.failure(call.tool, answer)) }
       let after = try await self.read(pid: target.pid, window: target.window).read
       let clear = await !BoxPictureMask.shows(Data(base64Encoded: picture.jpeg) ?? Data())
-      guard clear, !after.cut, let first = before.secretPlaces(values: self.values()), let last = after.secretPlaces(values: self.values()), !(first + last).contains(where: near),
+      guard clear, after.whole, let first = before.secretPlaces(values: self.values()), let last = after.secretPlaces(values: self.values()), !(first + last).contains(where: near),
         Self.steady([(target.window, first)], [(target.window, last)])
       else {
         throw SereinError.invalid("The window was still moving (a scroll or an animation), or showed a value of the person's away from its field, while Serein took the close-up, so it sends none. Call computer_zoom again once the page has settled, or go on from computer_tree.")

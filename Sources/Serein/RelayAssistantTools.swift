@@ -326,8 +326,23 @@ extension RelayOrchestrator {
       if !facts.receipts.isEmpty, HostFacts.hides(messages[i].text) { messages[i].text = "" }
     }
     guard !facts.above.isEmpty else { return }
+    var lastYouIdx = messages.lastIndex(where: { $0.role == "you" })
+    var currentTurnAbove: [AgentMessage] = []
+    for message in facts.above {
+      if let currentLastYou = lastYouIdx, let re = message.re,
+         let targetIdx = messages.firstIndex(where: { $0.id == re }), targetIdx < currentLastYou
+      {
+        let endOfTurn = messages[(targetIdx + 1)...].firstIndex(where: { $0.role == "you" }) ?? currentLastYou
+        messages.insert(message, at: endOfTurn)
+        lastYouIdx = currentLastYou + 1
+        if let currentReply = reply { reply = currentReply + 1 }
+      } else {
+        currentTurnAbove.append(message)
+      }
+    }
+    guard !currentTurnAbove.isEmpty else { return }
     let at: Int = reply ?? messages.count
-    messages.insert(contentsOf: facts.above, at: at)
+    messages.insert(contentsOf: currentTurnAbove, at: at)
   }
 
   // MARK: make

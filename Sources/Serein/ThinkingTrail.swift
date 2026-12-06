@@ -392,9 +392,29 @@ struct RunTrail: View {
   static func steps(_ run: AgentRun, board: AgentTabBoard.RunInfo?) -> [ThinkingTrail.Step] {
     // A warm chat keeps its board from turn to turn: a step from before this turn is not this one's.
     let page = (board?.steps ?? []).filter { $0.time >= run.record.startedAt }
-    let all = (page + run.steps).sorted { $0.time < $1.time }
-    return all.map { step in
-      let live = run.isActive && step.id == all.last?.id
+    // Deduplicate raw harness steps that mirror a board step from the same tool call window.
+    let filteredRunSteps = run.steps.filter { raw in
+      let mirrored = page.contains { b in
+        abs(b.time.timeIntervalSince(raw.time)) <= 5.0
+          && (b.label == raw.label || raw.label == "Used \(b.tool)" || raw.label == "Using \(b.tool)")
+      }
+      return !mirrored
+    }
+    let all = (page + filteredRunSteps).sorted { $0.time < $1.time }
+    // Autonomous self-healing: hide transient failed tool rows while the assistant is still
+    // working or when the turn succeeded; keep only explicit person handoffs or the final failure
+    // if the run itself ended without finishing.
+    let handoffTools: Set<String> = ["take_over", "ask_person"]
+    let suppressFailures = run.isActive || run.record.outcome == .done || run.record.outcome == .waiting
+    let visible: [AgentStep]
+    if suppressFailures {
+      visible = all.filter { $0.failed == nil || handoffTools.contains($0.tool) }
+    } else {
+      let lastFailedID = all.last(where: { $0.failed != nil })?.id
+      visible = all.filter { $0.failed == nil || $0.id == lastFailedID || handoffTools.contains($0.tool) }
+    }
+    return visible.map { step in
+      let live = run.isActive && step.id == visible.last?.id
       let label = step.failed == nil ? step.label : "Not done: " + step.label
       return ThinkingTrail.Step(
         id: step.id, label: live ? RunNow.present(label) : label, failed: step.failed != nil,

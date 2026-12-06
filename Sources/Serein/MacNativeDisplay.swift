@@ -16,6 +16,7 @@ import Virtualization
   private var lastWake = Date.distantPast
   private var lastInput = Date.distantPast
   private var wakeTimer: Timer?
+  private var warmFrames: [(image: CGImage, capturedAt: Date)] = []
 
   init(machine: VZVirtualMachine, personAllowed: @escaping () -> Bool, personActed: @escaping (String) -> Void) {
     let frame = NSRect(x: (NSScreen.screens.map { $0.frame.maxX }.max() ?? 1500) + 64,
@@ -100,8 +101,20 @@ import Virtualization
     return image
   }
 
+  /// Returns a warm cached guest display frame (age <= 150 ms) unless `fresh` is true, avoiding
+  /// redundant `CGWindowListCreateImage` captures during rapid L1/L2 OCR loops.
+  func captureWarmImage(fresh: Bool = false) throws -> CGImage {
+    if !fresh, let latest = warmFrames.last, Date().timeIntervalSince(latest.capturedAt) < 0.15 {
+      return latest.image
+    }
+    let captured = try image()
+    warmFrames.append((captured, Date()))
+    if warmFrames.count > 2 { warmFrames.removeFirst(warmFrames.count - 2) }
+    return captured
+  }
+
   func png() throws -> Data {
-    let bitmap = NSBitmapImageRep(cgImage: try image())
+    let bitmap = NSBitmapImageRep(cgImage: try captureWarmImage(fresh: true))
     guard let data = bitmap.representation(using: .png, properties: [:]), data.count <= 8_000_000 else {
       throw SereinError.invalid("The virtual Mac display could not be encoded.")
     }

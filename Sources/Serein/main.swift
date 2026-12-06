@@ -116,6 +116,9 @@ import SwiftUI
     UsageStats.shared.start(browser: browser)
     RouteUsage.shared.start(library: browser.library)
     PluginHost.shared.configure(library: browser.library)
+    if CommandLine.arguments.contains("--bench-bridge") {
+      BenchBridgeHost.shared.start()
+    }
     #if DEBUG
     let relayCheck = CommandLine.arguments.contains("--verify-relay") || CommandLine.arguments.contains("--verify-plugins")
     let e2eCheck = CommandLine.arguments.contains("--verify-e2e")
@@ -509,6 +512,7 @@ import SwiftUI
     #endif
   }
   func applicationWillTerminate(_ notification: Notification) {
+    BenchBridgeHost.shared.stop()
     RelayOrchestrator.shared?.research.shutdown()
     // Plain reminders still to come fire from macOS while Serein is closed.
     RelayOrchestrator.shared?.handOffReminders()
@@ -794,6 +798,14 @@ let app = RunMode.checking ? CheckApplication.shared : NSApplication.shared
 #else
 let app = NSApplication.shared
 #endif
+if CommandLine.arguments.contains("--mcp-bench") {
+  app.setActivationPolicy(.prohibited)
+  Task { @MainActor in
+    BenchMCPServer.shared.runLoop()
+  }
+  app.run()
+  exit(0)
+}
 #if DEBUG
 if let flag = CommandLine.arguments.firstIndex(of: "--verify-sigterm-probe"), CommandLine.arguments.count > flag + 2 {
   sigtermProbe(root: URL(fileURLWithPath: CommandLine.arguments[flag + 1]), sleep: URL(fileURLWithPath: CommandLine.arguments[flag + 2]))
@@ -1037,6 +1049,58 @@ if CommandLine.arguments.contains("--verify-assistant-core") {
 // Bounded model checkers over the team reducers; no window, no files (SereinCore/Formal).
 if CommandLine.arguments.contains("--verify-formal") { exit(FormalCheck.run(CommandLine.arguments) ? 0 : 1) }
 #if DEBUG
+if CommandLine.arguments.contains("--bench-computer-use") {
+  app.setActivationPolicy(.prohibited)
+  Task { @MainActor in
+    do {
+      try await ComputerUseBenchmark.runAll()
+      exit(0)
+    } catch {
+      fputs("FAIL: \(error.localizedDescription)\n", stderr)
+      exit(1)
+    }
+  }
+  app.run()
+  exit(1)
+}
+if CommandLine.arguments.contains("--demo-cursor") {
+  app.setActivationPolicy(.accessory)
+  Task { @MainActor in
+    let primaryH = NSScreen.screens.first?.frame.height ?? 1440
+    let targetScreen = NSScreen.screens.first(where: { $0.localizedName.contains("L22e-40") || $0.frame.minX >= 3440 })
+      ?? NSScreen.screens.last
+      ?? NSScreen.main
+    guard let screen = targetScreen else {
+      fputs("FAIL: no NSScreen found\n", stderr)
+      exit(1)
+    }
+    let f = screen.frame
+    let points: [(CGFloat, CGFloat, String, String)] = [
+      (f.minX + f.width * 0.25, f.minY + f.height * 0.68, "click", "Inbox"),
+      (f.minX + f.width * 0.72, f.minY + f.height * 0.62, "type", "Subject"),
+      (f.minX + f.width * 0.68, f.minY + f.height * 0.30, "select_option", "Medium"),
+      (f.minX + f.width * 0.32, f.minY + f.height * 0.36, "click", "Save"),
+    ]
+    let frontBefore = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+    let hwBefore = NSEvent.mouseLocation
+    for (ax, ay, kind, label) in points {
+      let axPt = CGPoint(x: ax, y: primaryH - ay)
+      SereinAgentCursor.shared.showAction(atAXPoint: axPt, kind: kind, label: label, bypassCLIBlock: true)
+      try? await Task.sleep(nanoseconds: 650_000_000)
+    }
+    let frontAfter = NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? ""
+    let hwAfter = NSEvent.mouseLocation
+    let hwDelta = hypot(hwAfter.x - hwBefore.x, hwAfter.y - hwBefore.y)
+    SereinAgentCursor.shared.hide()
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    let focusUnchanged = frontBefore == frontAfter
+    print(String(format: "DEMO_CURSOR PASS | screen=%@ | focusUnchanged=%@ | hwCursorDelta=%.1fpx",
+                 screen.localizedName, focusUnchanged ? "true" : "false", hwDelta))
+    exit(focusUnchanged ? 0 : 1)
+  }
+  app.run()
+  exit(1)
+}
 if CommandLine.arguments.contains("--verify-devices") {
   app.setActivationPolicy(.prohibited)
   Task { @MainActor in

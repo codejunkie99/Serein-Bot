@@ -163,10 +163,37 @@ public struct RunActivity: Equatable {
 public enum RunNow {
   static let browserPrefix = "mcp__serein_browser__"
 
+  /// All bare Serein MCP tool names (emitted without the `mcp__serein_browser__` prefix by
+  /// Codex, Pi, OpenCode, Cursor, Gemini, or DirectHTTP) so every provider routes through
+  /// `browserTool` (`browser: true`) instead of creating duplicate raw `Used <tool>` rows.
+  public static let sereinMCPTools: Set<String> = [
+    "sessions_overview", "sessions_list", "session_read",
+    "reminder_list_apple", "reminder_create_apple", "reminder_list", "reminder_done", "reminder_delete",
+    "calendar_list", "calendar_create", "calendar_update", "calendar_delete",
+    "contacts_find", "notes_search", "notes_read", "notes_create", "notes_append",
+    "mail_search", "mail_read", "mail_draft", "mail_send", "mail_reply", "mail_move", "mail_mark", "mail_delete",
+    "messages_recent", "messages_read", "messages_send",
+    "mac_observe", "mac_act", "mac_repl", "mac_script", "mac_run",
+    "computer_observe", "computer_repl", "computer_run", "computer_screenshot", "computer_tree",
+    "computer_click", "computer_type", "computer_key", "computer_scroll", "computer_steps", "computer_drag",
+    "computer_read_file", "computer_send_file", "computer_send_text", "computer_set_value", "computer_zoom",
+    "computer_open_url", "computer_ask_person",
+    "agent_status", "agent_run", "agent_send", "agent_wait", "agent_stop",
+    "room_read", "room_note", "room_report", "assistant_handoff", "channel_say", "swarm_start",
+  ]
+
+  public static func isSereinTool(_ name: String) -> Bool {
+    let lower = name.lowercased()
+    return lower.hasPrefix(browserPrefix) || sereinMCPTools.contains(lower)
+  }
+
   public static func claudeTool(_ name: String, input: [String: Any], folder: String?) -> RunActivity? {
     if name.hasPrefix(browserPrefix) {
       let tool = String(name.dropFirst(browserPrefix.count))
       return browserTool(tool, input: input)
+    }
+    if sereinMCPTools.contains(name.lowercased()) {
+      return browserTool(name.lowercased(), input: input)
     }
     func path() -> String { display(input["file_path"] as? String ?? input["path"] as? String ?? input["notebook_path"] as? String, folder: folder) }
     switch name {
@@ -279,7 +306,10 @@ public enum RunNow {
     case "fill", "type": return RunActivity(tool: "browser", now: "Typing on the page", done: "Typed on the page", browser: true)
     case "mac_observe": return RunActivity(tool: "browser", now: "Looking at a Mac app", done: "Looked at a Mac app", browser: true)
     case "mac_act": return RunActivity(tool: "browser", now: "Working in a Mac app", done: "Worked in a Mac app", browser: true)
+    case "mac_repl": return RunActivity(tool: "browser", now: "Running Mac steps", done: "Ran Mac steps", browser: true)
     case "mac_run": return RunActivity(tool: "browser", now: "Running a command on your Mac", done: "Ran a command on your Mac", browser: true)
+    case "computer_observe": return RunActivity(tool: "browser", now: "Looking at Serein's computer", done: "Looked at Serein's computer", browser: true)
+    case "computer_repl": return RunActivity(tool: "browser", now: "Running computer steps", done: "Ran computer steps", browser: true)
     // Mail and Messages (Connections): what was asked, never the message.
     case "mail_search": return RunActivity(tool: "browser", now: "Searching Mail", done: "Searched Mail", browser: true)
     case "mail_read": return RunActivity(tool: "browser", now: "Reading an email", done: "Read an email", browser: true)

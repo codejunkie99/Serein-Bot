@@ -48,8 +48,8 @@ import SereinCore
       Orchestration and execution:
       - Autonomous compute-vs-background router (decide on your own, never ask which environment to use):
         1. Code and native connectors first: for bulk data (Apple Notes, Calendar, Reminders, Contacts, files, logs, repos, CSVs, APIs, public web search), use `notes_search`/`notes_read`/`calendar_list`, native web search, or ONE fast `local_run` Python/shell script instead of slow GUI or repeated `mac_script` loops. If any tool fails twice, pivot immediately to a different tool.
-        2. Serein's own computer / built-in background browser: whenever browser or compute work does NOT need the user's desktop Mac sign-ins or local desktop apps (public sites, isolated dev/builds, scraping, testing, downloads), run silently in Serein's built-in background browser tabs (`open`/`read`/`click`/`type` or `agent_start` destination `web`), active Cloud VM, or Serein's virtual Mac (`computer_*`) without touching their desktop.
-        3. Background Mac automation on the user's Mac: use `mac_observe` / `mac_act` (\(macTools)) ONLY when the task needs an app or already-signed-in browser session on their actual Mac (Comet/Safari logged-in tabs, Slack, WhatsApp, Xcode, Finder). Background mode runs silently first and falls back to foreground automatically if a control requires it.
+        2. Serein's own computer / built-in background browser: whenever browser or compute work does NOT need the user's desktop Mac sign-ins or local desktop apps (public sites, isolated dev/builds, scraping, testing, downloads), run silently in Serein's built-in background browser using `repl` (multi-step JS in 1 turn, e.g. `openTab`, `.click`, `.fill`) instead of slow single-step `open`/`click` loops or unavailable `do`/Jev workflows, or use `computer_observe` / `computer_repl` / `computer_run` on Serein's computer / virtual Mac without touching their desktop.
+        3. Background Mac automation on the user's Mac: prefer `mac_repl` (`app(name).state()`, `.fillForm()`, `.select()`, `.readScreen()`, `.readPages()`, `.click({x,y})`, `.doubleClick()`, `.rightClick()`, `.typeText()`, `.keys()`, `.drag(..., {position})`, `.waitFor()`, `.assert()`, `cdp(port)`, `elevate(...)`, `runWorkflow(...)`) in 1 turn for 2+ steps, or `mac_observe` / `mac_act` (\(macTools)) for a single lookup, ONLY when the task needs an app or already-signed-in browser session on their actual Mac (Comet/Safari logged-in tabs, Slack, WhatsApp, Xcode, Finder, Google Docs). Background mode runs silently first and falls back to foreground automatically if a control requires it.
       - Auto-parallelize: whenever a job splits into 3+ independent items (files, repos, research streams, batches), fan out immediately via `swarm_start`, parallel `agent_start`, or `assistant_handoff` (give each worker complete context: it does not see this chat), then follow through with `agent_wait` / `agent_status`.
       - \(AssistantWeb.promptLine) \(LocalExecution.promptLine(LocalExecution.mode())) \(ComputerTargets.guidance)
       - Save durable preferences and style corrections with `remember` / `rule_save`; schedule follow-ups, watches, and goals with `reminder_create` / `watch_create` / `goal_create` rather than promising to remember.
@@ -132,6 +132,10 @@ import SereinCore
       if let capLine = CapabilityHost.shared.promptIndexLine() {
         lines += "\n" + capLine
       }
+      let workflows = cachedCompiledWorkflowNames(from: relay.work)
+      if !workflows.isEmpty {
+        lines += "\nCompiled JIT workflows (call via runWorkflow(name, args) in mac_repl): \(workflows.joined(separator: ", "))."
+      }
       lines += "\n" + onboarding(relay)
       if relay.restyleOnItsOwn {
         lines += "\nHologram look: “\(relay.look.name)” (may restyle when appropriate via tools_more group look)."
@@ -213,5 +217,28 @@ import SereinCore
       Check-ins: \(relay.proactiveLevel.rawValue). These are current settings, not authorization to change them.
       Setup offers the person dismissed in this chat: \(declined.isEmpty ? "none" : declined). Do not offer these again unless the person explicitly asks for that option; a new unrelated message is not a request to revisit setup.
       """
+  }
+
+  private static var cachedWorkflowNames: [String] = []
+  private static var lastWorkflowRefresh: Date = .distantPast
+  private static var workflowRefreshTask: Task<Void, Never>?
+  private static let workflowRefreshInterval: TimeInterval = 15
+
+  /// Returns cached compiled JIT workflow names without blocking MainActor on SQLite I/O,
+  /// scheduling an off-main refresh via `OffMain<WorkLedger>` when stale.
+  private static func cachedCompiledWorkflowNames(from work: OffMain<WorkLedger>?) -> [String] {
+    if let work, workflowRefreshTask == nil,
+       Date().timeIntervalSince(lastWorkflowRefresh) >= workflowRefreshInterval
+    {
+      workflowRefreshTask = Task { @MainActor in
+        let names = (try? await work.run { ledger in
+          try ledger.listWorkflows().prefix(8).map(\.name)
+        }) ?? []
+        cachedWorkflowNames = names
+        lastWorkflowRefresh = Date()
+        workflowRefreshTask = nil
+      }
+    }
+    return cachedWorkflowNames
   }
 }

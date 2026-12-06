@@ -54,6 +54,7 @@ port and leaves no file: each screenshot is written to a private temporary folde
 once. Screenshots are scaled to fit 1280 pixels; clicks and the tree are mapped back.
 """
 import base64
+import ctypes
 import errno
 import fcntl
 import json
@@ -74,6 +75,7 @@ import termios
 import threading
 import time
 import tty
+import zlib
 
 HOME = os.path.expanduser("~")
 TMP = "/tmp/serein"
@@ -386,6 +388,326 @@ def front_app():
     return {"app": "", "bundle": "", "front_known": False}
 
 
+class _XShmSegmentInfo(ctypes.Structure):
+    _fields_ = [
+        ("shmseg", ctypes.c_ulong),
+        ("shmid", ctypes.c_int),
+        ("shmaddr", ctypes.c_char_p),
+        ("readOnly", ctypes.c_int),
+    ]
+
+
+class _XImage(ctypes.Structure):
+    _fields_ = [
+        ("width", ctypes.c_int),
+        ("height", ctypes.c_int),
+        ("xoffset", ctypes.c_int),
+        ("format", ctypes.c_int),
+        ("data", ctypes.c_void_p),
+        ("byte_order", ctypes.c_int),
+        ("bitmap_unit", ctypes.c_int),
+        ("bitmap_bit_order", ctypes.c_int),
+        ("bitmap_pad", ctypes.c_int),
+        ("depth", ctypes.c_int),
+        ("bytes_per_line", ctypes.c_int),
+        ("bits_per_pixel", ctypes.c_int),
+        ("red_mask", ctypes.c_ulong),
+        ("green_mask", ctypes.c_ulong),
+        ("blue_mask", ctypes.c_ulong),
+    ]
+
+
+def _encode_png_rgb(width, height, bgra_bytes, stride):
+    """Pure-stdlib RGB PNG encoder (zlib level 1) from 32-bit BGRA XShm buffer."""
+    row_bytes = width * 3
+    raw = bytearray((row_bytes + 1) * height)
+    src = memoryview(bgra_bytes)
+    dst_pos = 0
+    for y in range(height):
+        raw[dst_pos] = 0  # filter type None
+        dst_pos += 1
+        row_start = y * stride
+        row_end = row_start + width * 4
+        # Slice B, G, R channels out of BGRA little-endian pixels
+        row = src[row_start:row_end]
+        raw[dst_pos:dst_pos + row_bytes:3] = row[2::4]
+        raw[dst_pos + 1:dst_pos + row_bytes:3] = row[1::4]
+        raw[dst_pos + 2:dst_pos + row_bytes:3] = row[0::4]
+        dst_pos += row_bytes
+
+    def chunk(tag, data):
+        body = tag + data
+        return struct.pack(">I", len(data)) + body + struct.pack(">I", zlib.crc32(body) & 0xFFFFFFFF)
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    idat = zlib.compress(raw, 1)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+
+
+class X11FastBackend:
+    """Zero-fork persistent X11 backend using XShm + XDamage + XTest via ctypes."""
+
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._ready = False
+        self._failed = False
+        self._x11 = None
+        self._xext = None
+        self._xtst = None
+        self._xdamage = None
+        self._libc = None
+        self._dpy = None
+        self._root = 0
+        self._screen = 0
+        self._width = 0
+        self._height = 0
+        self._ximage_ptr = None
+        self._shminfo = None
+        self._shmaddr = None
+        self._damage = 0
+        self._damage_event_base = 0
+        self._dirty = True
+        self._cached_png = None
+
+    def _init_locked(self):
+        if self._ready:
+            return True
+        if self._failed or MAC or OWN:
+            return False
+        display_name = ENV.get("DISPLAY")
+        if not display_name:
+            self._failed = True
+            return False
+        try:
+            x11 = ctypes.CDLL("libX11.so.6")
+            xext = ctypes.CDLL("libXext.so.6")
+            xtst = ctypes.CDLL("libXtst.so.6")
+            libc = ctypes.CDLL("libc.so.6")
+        except OSError:
+            self._failed = True
+            return False
+
+        x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+        x11.XOpenDisplay.restype = ctypes.c_void_p
+        x11.XDefaultScreen.argtypes = [ctypes.c_void_p]
+        x11.XDefaultScreen.restype = ctypes.c_int
+        x11.XRootWindow.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x11.XRootWindow.restype = ctypes.c_ulong
+        x11.XDisplayWidth.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x11.XDisplayWidth.restype = ctypes.c_int
+        x11.XDisplayHeight.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x11.XDisplayHeight.restype = ctypes.c_int
+        x11.XDefaultVisual.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x11.XDefaultVisual.restype = ctypes.c_void_p
+        x11.XDefaultDepth.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x11.XDefaultDepth.restype = ctypes.c_int
+        x11.XFlush.argtypes = [ctypes.c_void_p]
+        x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+        x11.XPending.argtypes = [ctypes.c_void_p]
+        x11.XPending.restype = ctypes.c_int
+        x11.XNextEvent.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        x11.XStringToKeysym.argtypes = [ctypes.c_char_p]
+        x11.XStringToKeysym.restype = ctypes.c_ulong
+        x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+        x11.XKeysymToKeycode.restype = ctypes.c_ubyte
+
+        xext.XShmQueryExtension.argtypes = [ctypes.c_void_p]
+        xext.XShmQueryExtension.restype = ctypes.c_int
+        xext.XShmCreateImage.argtypes = [
+            ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint, ctypes.c_int,
+            ctypes.c_void_p, ctypes.POINTER(_XShmSegmentInfo), ctypes.c_uint, ctypes.c_uint,
+        ]
+        xext.XShmCreateImage.restype = ctypes.POINTER(_XImage)
+        xext.XShmAttach.argtypes = [ctypes.c_void_p, ctypes.POINTER(_XShmSegmentInfo)]
+        xext.XShmAttach.restype = ctypes.c_int
+        xext.XShmGetImage.argtypes = [
+            ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(_XImage),
+            ctypes.c_int, ctypes.c_int, ctypes.c_ulong,
+        ]
+        xext.XShmGetImage.restype = ctypes.c_int
+
+        xtst.XTestFakeMotionEvent.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
+        xtst.XTestFakeButtonEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+        xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+
+        libc.shmget.argtypes = [ctypes.c_int, ctypes.c_size_t, ctypes.c_int]
+        libc.shmget.restype = ctypes.c_int
+        libc.shmat.argtypes = [ctypes.c_int, ctypes.c_void_p, ctypes.c_int]
+        libc.shmat.restype = ctypes.c_void_p
+        libc.shmctl.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p]
+
+        dpy = x11.XOpenDisplay(display_name.encode())
+        if not dpy or not xext.XShmQueryExtension(dpy):
+            self._failed = True
+            return False
+
+        screen = x11.XDefaultScreen(dpy)
+        root = x11.XRootWindow(dpy, screen)
+        width = x11.XDisplayWidth(dpy, screen)
+        height = x11.XDisplayHeight(dpy, screen)
+        visual = x11.XDefaultVisual(dpy, screen)
+        depth = x11.XDefaultDepth(dpy, screen)
+        if width <= 0 or height <= 0:
+            self._failed = True
+            return False
+
+        shminfo = _XShmSegmentInfo()
+        ximage_ptr = xext.XShmCreateImage(dpy, visual, depth, 2, None, ctypes.byref(shminfo), width, height)  # ZPixmap=2
+        if not ximage_ptr:
+            self._failed = True
+            return False
+        img = ximage_ptr.contents
+        if img.bits_per_pixel != 32:
+            self._failed = True
+            return False
+
+        buf_size = img.bytes_per_line * img.height
+        shmid = libc.shmget(0, buf_size, 0o1600)  # IPC_PRIVATE | 0600
+        if shmid < 0:
+            self._failed = True
+            return False
+        shmaddr = libc.shmat(shmid, None, 0)
+        libc.shmctl(shmid, 0, None)  # IPC_RMID so kernel reclaims on detach/exit
+        if not shmaddr or shmaddr == ctypes.c_void_p(-1).value:
+            self._failed = True
+            return False
+
+        shminfo.shmid = shmid
+        shminfo.shmaddr = ctypes.cast(shmaddr, ctypes.c_char_p)
+        shminfo.readOnly = 0
+        img.data = shmaddr
+        if not xext.XShmAttach(dpy, ctypes.byref(shminfo)):
+            self._failed = True
+            return False
+        x11.XSync(dpy, 0)
+
+        try:
+            xdamage = ctypes.CDLL("libXdamage.so.1")
+            xdamage.XDamageQueryExtension.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
+            xdamage.XDamageCreate.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_int]
+            xdamage.XDamageCreate.restype = ctypes.c_ulong
+            xdamage.XDamageSubtract.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.c_ulong, ctypes.c_ulong]
+            ev_base, err_base = ctypes.c_int(), ctypes.c_int()
+            if xdamage.XDamageQueryExtension(dpy, ctypes.byref(ev_base), ctypes.byref(err_base)):
+                self._damage = xdamage.XDamageCreate(dpy, root, 0)  # XDamageReportRawRectangles = 0
+                self._damage_event_base = ev_base.value
+                self._xdamage = xdamage
+        except OSError:
+            pass
+
+        self._x11 = x11
+        self._xext = xext
+        self._xtst = xtst
+        self._libc = libc
+        self._dpy = dpy
+        self._root = root
+        self._screen = screen
+        self._width = width
+        self._height = height
+        self._ximage_ptr = ximage_ptr
+        self._shminfo = shminfo
+        self._shmaddr = shmaddr
+        self._ready = True
+        return True
+
+    def _drain_damage_locked(self):
+        if not self._damage or not self._xdamage:
+            self._dirty = True
+            return
+        ev = (ctypes.c_char * 192)()
+        while self._x11.XPending(self._dpy) > 0:
+            self._x11.XNextEvent(self._dpy, ev)
+            ev_type = struct.unpack_from("i", ev, 0)[0]
+            if ev_type == self._damage_event_base:
+                self._dirty = True
+        if self._dirty:
+            self._xdamage.XDamageSubtract(self._dpy, self._damage, 0, 0)
+
+    def capture_png(self):
+        with self._lock:
+            if not self._init_locked():
+                return None
+            self._drain_damage_locked()
+            if not self._dirty and self._cached_png is not None:
+                return self._cached_png, self._width, self._height, True
+            ok = self._xext.XShmGetImage(self._dpy, self._root, self._ximage_ptr, 0, 0, 0xFFFFFFFF)
+            if not ok:
+                return None
+            img = self._ximage_ptr.contents
+            buf = (ctypes.c_ubyte * (img.bytes_per_line * img.height)).from_address(self._shmaddr)
+            png = _encode_png_rgb(self._width, self._height, buf, img.bytes_per_line)
+            self._cached_png = png
+            self._dirty = False
+            return png, self._width, self._height, False
+
+    def click(self, x, y, button_num, double=False):
+        with self._lock:
+            if not self._init_locked():
+                return False
+            self._xtst.XTestFakeMotionEvent(self._dpy, -1, int(x), int(y), 0)
+            repeats = 2 if double else 1
+            for _ in range(repeats):
+                self._xtst.XTestFakeButtonEvent(self._dpy, int(button_num), 1, 0)
+                self._xtst.XTestFakeButtonEvent(self._dpy, int(button_num), 0, 0)
+            self._x11.XFlush(self._dpy)
+            self._dirty = True
+            return True
+
+    def scroll(self, x, y, button_num, amount):
+        with self._lock:
+            if not self._init_locked():
+                return False
+            self._xtst.XTestFakeMotionEvent(self._dpy, -1, int(x), int(y), 0)
+            for _ in range(int(amount)):
+                self._xtst.XTestFakeButtonEvent(self._dpy, int(button_num), 1, 0)
+                self._xtst.XTestFakeButtonEvent(self._dpy, int(button_num), 0, 0)
+            self._x11.XFlush(self._dpy)
+            self._dirty = True
+            return True
+
+    def press_chord(self, chord):
+        with self._lock:
+            if not self._init_locked():
+                return False
+            mod_map = {
+                "ctrl": "Control_L", "control": "Control_L",
+                "alt": "Alt_L", "option": "Alt_L",
+                "shift": "Shift_L",
+                "super": "Super_L", "cmd": "Super_L", "command": "Super_L",
+            }
+            parts = chord.split("+")
+            mod_codes = []
+            for p in parts[:-1]:
+                sym_name = mod_map.get(p.lower())
+                if not sym_name:
+                    return False
+                kc = self._x11.XKeysymToKeycode(self._dpy, self._x11.XStringToKeysym(sym_name.encode()))
+                if not kc:
+                    return False
+                mod_codes.append(kc)
+            key = parts[-1]
+            if key == "Enter":
+                key = "Return"
+            keysym = self._x11.XStringToKeysym(key.encode())
+            if not keysym:
+                return False
+            keycode = self._x11.XKeysymToKeycode(self._dpy, keysym)
+            if not keycode:
+                return False
+            for mc in mod_codes:
+                self._xtst.XTestFakeKeyEvent(self._dpy, mc, 1, 0)
+            self._xtst.XTestFakeKeyEvent(self._dpy, keycode, 1, 0)
+            self._xtst.XTestFakeKeyEvent(self._dpy, keycode, 0, 0)
+            for mc in reversed(mod_codes):
+                self._xtst.XTestFakeKeyEvent(self._dpy, mc, 0, 0)
+            self._x11.XFlush(self._dpy)
+            self._dirty = True
+            return True
+
+
+X11_FAST = X11FastBackend()
+
+
 def op_screenshot(a):
     if OWN:
         front = front_app()
@@ -393,7 +715,11 @@ def op_screenshot(a):
         answer = {"png": base64.b64encode(data).decode(), "width": width, "height": height}
         answer.update(front)
         return answer
-    # A folder of its own (0700): the shell user may not watch or read the screen as it is written.
+    fast = X11_FAST.capture_png()
+    if fast is not None:
+        data, width, height, cached = fast
+        return {"png": base64.b64encode(data).decode(), "width": width, "height": height, "cached": cached}
+    # Fallback when XShm is unavailable.
     folder = tempfile.mkdtemp(prefix="shot-", dir=TMP)
     try:
         path = os.path.join(folder, "shot.png")
@@ -451,7 +777,9 @@ def op_click(a):
         name = {"1": "left", "2": "middle", "3": "right"}[button]
         run(["osascript", "-l", "JavaScript", "-e", MAC_CLICK, str(x), str(y), name, "2" if a.get("double") is True else "1"])
         return {"clicked": [x, y]}
-    # One xdotool command a call, its words after "--": nothing can chain another command.
+    if X11_FAST.click(x, y, int(button), double=(a.get("double") is True)):
+        return {"clicked": [x, y], "fast": True}
+    # Fallback: one xdotool command a call, its words after "--".
     run(["xdotool", "mousemove", "--sync", "--", str(x), str(y)])
     run(["xdotool", "click"] + (["--repeat", "2", "--delay", "80"] if a.get("double") is True else []) + ["--", button])
     return {"clicked": [x, y]}
@@ -498,7 +826,17 @@ def op_type(a):
     if MAC:
         run(["osascript"] + MAC_TYPE + ["x" + text], timeout=120)
         return {"typed": len(text)}
-    run(["xdotool", "type", "--delay", "12", "--file", "-", "--"], stdin=text.encode(), timeout=120)
+    # Fast path for longer text: X11 clipboard paste when xclip/xsel is installed, else zero-delay xdotool.
+    if len(text) >= 16:
+        clip = shutil.which("xclip") or shutil.which("xsel")
+        if clip:
+            cmd = [clip, "-selection", "clipboard"] if clip.endswith("xclip") else [clip, "-b", "-i"]
+            run(cmd, stdin=text.encode(), timeout=5)
+            if X11_FAST.press_chord("ctrl+v"):
+                return {"typed": len(text), "method": "clipboard"}
+            run(["xdotool", "key", "--", "ctrl+v"], timeout=5)
+            return {"typed": len(text), "method": "clipboard"}
+    run(["xdotool", "type", "--delay", "1", "--file", "-", "--"], stdin=text.encode(), timeout=120)
     return {"typed": len(text)}
 
 
@@ -515,11 +853,12 @@ def op_key(a):
         for chord in chords:
             mac_chord(chord)
         return {"pressed": key}
-    # Each chord in its own call, after "--": no word can ever follow a command name.
+    # Try zero-fork XTest first; fall back to xdotool for exotic keysyms.
     for index, chord in enumerate(chords):
         if index:
-            time.sleep(0.04)
-        run(["xdotool", "key", "--", chord])
+            time.sleep(0.01)
+        if not X11_FAST.press_chord(chord):
+            run(["xdotool", "key", "--", chord])
     return {"pressed": key}
 
 
@@ -531,9 +870,25 @@ def op_scroll(a):
         run(["osascript", "-l", "JavaScript", "-e", MAC_SCROLL, str(x), str(y), "up" if up else "down", str(amount)])
         return {"scrolled": amount}
     button = "4" if up else "5"
+    if X11_FAST.scroll(x, y, int(button), amount):
+        return {"scrolled": amount, "fast": True}
     run(["xdotool", "mousemove", "--sync", "--", str(x), str(y)])
     run(["xdotool", "click", "--repeat", str(amount), "--delay", "30", "--", button])
     return {"scrolled": amount}
+
+
+def op_batch(a):
+    """Execute a bounded list of screen steps in one JSON-RPC round-trip."""
+    steps = a.get("steps")
+    if not isinstance(steps, list) or not (1 <= len(steps) <= 32):
+        raise RuntimeError("steps must be a list of 1..32 ops")
+    results = []
+    for step in steps:
+        op = step.get("op")
+        if op not in ("click", "type", "key", "scroll"):
+            raise RuntimeError("batch op must be click, type, key, or scroll")
+        results.append(OPS[op](step))
+    return {"done": len(results), "results": results}
 
 
 _SANDBOX_OK = None
@@ -1027,7 +1382,7 @@ def op_file_in(a):
 
 OPS = {
     "ping": op_ping, "screenshot": op_screenshot, "click": op_click, "type": op_type, "key": op_key,
-    "scroll": op_scroll, "open_url": op_open_url, "run": op_run, "windows": op_windows, "tree": op_tree,
+    "scroll": op_scroll, "batch": op_batch, "open_url": op_open_url, "run": op_run, "windows": op_windows, "tree": op_tree,
     "read_file": op_read_file, "file_out": op_file_out, "file_in": op_file_in, "direct": op_direct,
     "job_start": op_job_start, "job_status": op_job_status, "job_stop": op_job_stop,
 }

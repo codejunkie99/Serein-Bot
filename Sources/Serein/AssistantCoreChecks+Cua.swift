@@ -224,6 +224,37 @@ extension AssistantCoreChecks {
               && !text.cut, "A tree reads as the helper's: role, name, place on the screen")
     let cut = A(isError: false, texts: [], images: [], structured: ["pid": 1, "window_id": 1, "truncated": true, "elements": [[String: Any]]()])
     try check(C.treeRows(cut)?.cut == true, "A walk that stopped short is marked cut")
+    // A spreadsheet's sheet too large to walk: whole for steps, cut for pictures. A web page, a
+    // window with no table, or a walk that also ran out of time stays cut.
+    func sheet(reason: String = "huge_container", bounds: Bool = true, roles: [String] = ["frame", "table", "text"]) -> A {
+      A(isError: false, texts: [], images: [], structured: [
+        "pid": 1, "window_id": 1, "truncated": true, "elements_complete": false, "bounds_complete": bounds, "truncation_reason": reason,
+        "elements": roles.enumerated().map { i, role -> [String: Any] in
+          var row: [String: Any] = ["element_index": i, "role": role, "depth": i == 0 ? 0 : 1, "label": role == "text" ? "Input line" : ""]
+          if i > 0 { row["parent_index"] = 0 }
+          return row
+        },
+      ])
+    }
+    let grid = C.treeRows(sheet(roles: ["frame", "document spreadsheet", "table", "text"]))
+    try check(grid?.cut == false && grid?.grid == true, "A sheet whose only gap is its cells is read whole for steps")
+    try check(grid.map { FreshRead(pid: 1, window: 1, rows: $0.rows, cut: $0.cut, grid: $0.grid) }.map { !$0.whole && $0.secretPlaces(values: true) == nil } == true,
+              "A sheet whose cells were not walked is still cut for a picture of the person's values")
+    for (other, why) in [(sheet(reason: "timeout"), "a walk that ran out of time"), (sheet(bounds: false), "unknown bounds"),
+                         (sheet(roles: ["frame", "list", "text"]), "no table"), (sheet(roles: ["frame", "document web", "table"]), "a web page")] {
+      try check(C.treeRows(other).map { $0.cut && !$0.grid } == true, "A huge container stays cut with \(why)")
+    }
+    // A drag is one desktop gesture, its ends on the screen; its arguments are the ones Serein pins.
+    let drag = C.drag(["from_x": 424, "from_y": "246", "to_x": 424, "to_y": 150])
+    try check(drag?.tool == .drag && drag?.arguments["scope"] as? String == "desktop" && drag?.arguments["from_y"] as? Int == 246
+              && drag.map { Set($0.arguments.keys).isSubset(of: Set(DriverWire.argumentNames(.drag))) } == true,
+              "A drag is a desktop gesture from one point to another, with only pinned arguments")
+    try check(C.drag(["from_x": 10, "from_y": 10, "to_x": 99_999, "to_y": 10]) == nil && C.drag(["from_x": 10, "from_y": 10]) == nil
+              && C.drag(["from_x": 1, "from_y": 1, "to_x": 2, "to_y": 2, "button": "fourth"]) == nil,
+              "A drag off the screen, with an end missing or an unknown button is refused")
+    try check(ComputerTools.stepTools.contains("drag") && ComputerTools.boxOnly.contains("computer_drag")
+              && !ComputerTools.tools(own: true).contains { $0["name"] as? String == "computer_drag" },
+              "Drag is a step on Serein's own computer, never on the person's machine")
     let badRow = A(isError: false, texts: [], images: [], structured: ["pid": 1, "window_id": 1, "elements": [["role": 3, "depth": 0]]])
     try check(C.treeRows(badRow) == nil, "A row of another shape is refused")
     func panel(_ labels: [String], app: String = "Xfce4-panel", parent: Int? = nil) -> A {
@@ -370,7 +401,7 @@ extension AssistantCoreChecks {
       try check(!W.neverTools.contains(tool.rawValue) && !tool.rawValue.hasPrefix("browser_") && !tool.rawValue.hasPrefix("clipboard"),
                 "\(tool.rawValue) is not a tool Serein never calls")
     }
-    try check(W.Tool.allCases.count == 9, "Serein calls exactly nine driver tools")
+    try check(W.Tool.allCases.count == 10, "Serein calls exactly ten driver tools")
     try check(W.call(id: 1, .getDesktopState, ["screenshot_out_file": "/tmp/x.png"]) == nil
               && W.call(id: 1, .click, ["session": "other"]) == nil, "Serein never asks for a file or another session")
     // The handshake and the pinned schemas.

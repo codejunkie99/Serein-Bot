@@ -10,7 +10,7 @@ public struct MacAccessWait: Codable, Equatable, Sendable {
   public init(chats: [String: State] = [:]) { self.chats = chats }
 
   /// The Mac tools that need Accessibility. `mac_script` runs through Automation and goes ahead.
-  public static let tools: Set<String> = ["mac_observe", "mac_act"]
+  public static let tools: Set<String> = ["mac_observe", "mac_act", "mac_repl"]
   public static let toolResult =
     "Serein is waiting for Accessibility access, so it cannot see or use Mac apps yet. A card in this chat shows the person how to turn it on, and this chat carries on by itself once it is on. Do not call Mac tools again this turn; tell the person that in one short sentence."
   /// The turn Serein starts in the chat once Accessibility is on. The chat draws it as `line`

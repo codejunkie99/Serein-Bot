@@ -62,6 +62,9 @@ extension ComputerHost {
         ["type": "image", "mimeType": "image/jpeg", "data": shot["jpeg"] ?? ""],
         ["type": "text", "text": "A close-up of \(a["element"] ?? "the element"); computer_click takes its ref, not pixels in this picture."],
       ]]
+    case "computer_drag":
+      guard let driver = try await driverScreen(computer) else { throw SereinError.invalid(Self.driverOnly) }
+      return try await boxStep("drag", a, task: id, computer: computer, browser: browser, driver: driver)
     case "computer_click", "computer_type", "computer_key", "computer_scroll", "computer_set_value":
       let step = String(name.dropFirst("computer_".count))
       if a["element"] == nil, step == "click" || step == "scroll", a["x"] == nil || a["y"] == nil {
@@ -94,7 +97,7 @@ extension ComputerHost {
     }
     let facts = BoxFloor.Facts(had: computer.steps.hadChecks, filled: filled.has(task: id) || filled.clipboardOwed(box: computer.id, task: id))
     // A middle click pastes X's own selection.
-    if facts.filled, step == "click", a["button"] as? String == "middle" { throw SereinError.invalid(BoxFloor.noPaste) }
+    if facts.filled, step == "click" || step == "drag", a["button"] as? String == "middle" { throw SereinError.invalid(BoxFloor.noPaste) }
     if a["element"] != nil || step == "set_value" {
       if let stopped = try await driver.step(step, on: try driver.element(a["element"]).target, a, facts) {
         return try floorStop(stopped, task: id, computer: computer, browser: browser)
@@ -114,6 +117,9 @@ extension ComputerHost {
     case "click":
       if let stopped = try await driver.click(a, facts) { return try floorStop(stopped, task: id, computer: computer, browser: browser) }
       return ["clicked": true]
+    case "drag":
+      if let stopped = try await driver.drag(a, facts) { return try floorStop(stopped, task: id, computer: computer, browser: browser) }
+      return ["dragged": true]
     default:
       return nil
     }

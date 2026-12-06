@@ -597,6 +597,7 @@ extension TaskMode {
     transcript: [AgentMessage], runtimeDirectory: URL? = nil
   ) throws -> AgentRun {
     let run = AgentRun(spec: spec, taskID: task.capability.task, transcript: transcript)
+    MacBackground.shared.resetStopped(task.capability.task)
     browser?.stepJournal.turnStarts(spec.threadID)
     try browser?.beginBehaviorHistory(run)
     var adopted = false
@@ -641,6 +642,7 @@ extension TaskMode {
       throw SereinError.invalid("This task is already running or its browser capability has expired.")
     }
     let run = AgentRun(spec: spec, taskID: task.capability.task, transcript: transcript)
+    MacBackground.shared.resetStopped(task.capability.task)
     browser.stepJournal.turnStarts(spec.threadID)
     let context = try browser.makeBehaviorContext(run)
     let ticket = AgentStartTicket()
@@ -682,7 +684,9 @@ extension TaskMode {
         if let self, let hook = self.beforePreparedLaunch { await hook() }
         #endif
         guard let self, !Task.isCancelled, !ticket.isCancelled, run.isActive else {
-          if run.isActive { abandon(.stopped) }
+          if run.isActive {
+            if let self { self.stop(run) } else { abandon(.stopped) }
+          }
           browser.reconcilePreparedStart(run, commit: commit)
           return
         }
@@ -945,12 +949,14 @@ extension TaskMode {
       run.startNewMessage()
     }
     let last = run.transcript.last
-    if let summary = run.reportedSummary, !summary.isEmpty,
-      last?.role != "assistant" || last?.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty != false
-    {
+    if let summary = run.reportedSummary?.trimmingCharacters(in: .whitespacesAndNewlines), !summary.isEmpty {
       if last?.role == "assistant" {
-        // A tool-only reply can already carry screenshots or failed steps.
-        run.transcript[run.transcript.count - 1].text = summary
+        let existing = last?.text.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if existing.isEmpty {
+          run.transcript[run.transcript.count - 1].text = summary
+        } else if !existing.contains(summary) {
+          run.transcript[run.transcript.count - 1].text = existing + "\n\n" + summary
+        }
       } else {
         run.transcript.append(AgentMessage(role: "assistant", text: summary))
       }
@@ -972,8 +978,9 @@ extension TaskMode {
   func complete(_ run: AgentRun, code: Int32, diagnostic: String) {
     guard run.isActive else { return }
     if run.keepsTask {
-      // Parked warm: no tool may run between turns, but the capability stays for the next one.
+      // Parked warm: no tool may run between turns, and background-window UI ends with the turn.
       browser?.tasks[run.taskID]?.finished = true
+      MacBackground.shared.end(run.taskID)
       run.runtimeDirectory = nil
       if run.engineTurn != nil { parkedEngineTasks[run.spec.threadID] = (run.taskID, Date()) }
     } else {

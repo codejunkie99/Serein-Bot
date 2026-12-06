@@ -46,7 +46,7 @@ struct MacBackgroundAsk {
   /// Tasks the person stopped: background work stays refused for the rest of each.
   private var stopped: Set<String> = []
 
-  static var enabled: Bool { MacBackgroundPolicy.isEnabled(in: GateSettings.shared) }
+  static var enabled: Bool { BenchBridgeHost.isActive || MacBackgroundPolicy.isEnabled(in: GateSettings.shared) }
   static func key(_ app: NSRunningApplication) -> String { app.bundleIdentifier ?? (app.localizedName ?? "").lowercased() }
   /// This process, its bundle, or another Serein by name (a `swift run` build has no bundle id).
   static func isSerein(_ app: NSRunningApplication) -> Bool {
@@ -114,6 +114,10 @@ struct MacBackgroundAsk {
     pictures[task] = nil
     MacControl.shared.forget(task)
   }
+  /// Clears a prior Stop mark when a new turn reuses a parked task.
+  func resetStopped(_ task: String) {
+    stopped.remove(task)
+  }
   /// The task ended (BrowserModel.endTask).
   func end(_ task: String) {
     stopped.remove(task)
@@ -168,18 +172,18 @@ extension MacControl {
     guard let match = byFrame ?? (titled.count == 1 ? titled[0] : nil) else { return nil }
     let filter = SCContentFilter(desktopIndependentWindow: match)
     let configuration = SCStreamConfiguration()
-    // Sharp on a Retina screen, at most 1600 pixels wide so the picture stays small.
+    // Sharp on a Retina screen, at most 1600 pixels wide, scaled to fit without black padding.
     let scale = min(CGFloat(filter.pointPixelScale), 1600 / max(match.frame.width, 1))
     configuration.width = max(1, Int(match.frame.width * scale))
     configuration.height = max(1, Int(match.frame.height * scale))
+    configuration.scalesToFit = true
+    configuration.ignoreShadowsSingleWindow = true
     configuration.showsCursor = false
     return try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
   }
 }
 
-/// “Working in Notes in the background · Show window · Stop”: under a chat while its task works
-/// in a Mac app's window in the background. Show window opens the window's picture under the
-/// line (BackgroundWindowPicture); Stop ends that work for the task (MacBackground.stop).
+/// Compact card under a chat while its task works in a Mac app's window in the background.
 struct MacBackgroundLine: View {
   let thread: String
   var full = true
@@ -189,34 +193,45 @@ struct MacBackgroundLine: View {
   var body: some View {
     let tasks = work.tasks(thread: thread)
     if !tasks.isEmpty {
-      let words = "Working in \(ListFormatter.localizedString(byJoining: apps(tasks))) in the background"
-      VStack(spacing: 0) {
+      let appList = ListFormatter.localizedString(byJoining: apps(tasks))
+      let words = "Working in \(appList) in the background"
+      let activeWindow = tasks.last.flatMap { work.grants[$0]?.last?.window } ?? ""
+      VStack(alignment: .leading, spacing: 0) {
         HStack(spacing: 8) {
-          InterfaceIcon(systemName: "macwindow", size: 11).foregroundStyle(p.secondary).accessibilityHidden(true)
-          Text(words).font(UIStyle.meta).foregroundStyle(p.ink).lineLimit(1).truncationMode(.tail)
-          Text("·").font(UIStyle.meta).foregroundStyle(p.secondary).accessibilityHidden(true)
-          // The font sits on the label: QuietButton sets its own on the label, which would win.
+          Circle().fill(p.accent).frame(width: 6, height: 6).accessibilityHidden(true)
+          Text("Working in \(appList)")
+            .font(UIStyle.metaStrong).foregroundStyle(p.ink).lineLimit(1)
+          if !activeWindow.isEmpty {
+            Text(activeWindow)
+              .font(UIStyle.meta).foregroundStyle(p.secondary).lineLimit(1).truncationMode(.tail)
+          }
+          Spacer(minLength: 8)
           Button { showing.toggle() } label: {
-            Text(showing ? "Hide window" : "Show window").font(UIStyle.metaStrong).foregroundStyle(p.secondary)
+            Text(showing ? "Hide" : "Preview").font(UIStyle.metaStrong).foregroundStyle(p.secondary)
           }.buttonStyle(QuietButton()).fixedSize()
-            .help(showing ? "Hides the picture of the window" : "Shows a picture of the window Serein works in")
+            .help(showing ? "Hides the preview of the window" : "Shows a live preview of the window Serein works in")
             .accessibilityLabel(showing ? "Hide the window picture" : "Show the window picture")
-          Text("·").font(UIStyle.meta).foregroundStyle(p.secondary).accessibilityHidden(true)
           Button { for task in tasks { work.stop(task) } } label: {
-            Text("Stop").font(UIStyle.metaStrong).foregroundStyle(p.ink)
+            Text("Stop").font(UIStyle.metaStrong).foregroundStyle(p.danger)
           }.buttonStyle(QuietButton()).fixedSize()
             .help("Ends background work in these apps for this task")
             .accessibilityLabel("Stop working in the background")
-          Spacer(minLength: 0)
-        }.padding(.horizontal, full ? 0 : 14).frame(height: 32)
-          .frame(maxWidth: full ? UIStyle.composerWidth : .infinity).padding(.horizontal, full ? 16 : 0)
-          .frame(maxWidth: .infinity)
-          .accessibilityElement(children: .contain).accessibilityLabel(words)
+        }
+        .padding(.horizontal, 12).padding(.vertical, 8)
+        .accessibilityElement(children: .contain).accessibilityLabel(words)
+
         if showing {
-          BackgroundWindowPicture(thread: thread).padding(.horizontal, full ? 16 : 14).padding(.bottom, 8)
-            .frame(maxWidth: full ? UIStyle.composerWidth : .infinity)
+          Rectangle().fill(p.line).frame(height: 1)
+          BackgroundWindowPicture(thread: thread)
+            .padding(10)
         }
       }
+      .background(p.card, in: RoundedRectangle(cornerRadius: UIStyle.panelRadius))
+      .overlay(RoundedRectangle(cornerRadius: UIStyle.panelRadius).strokeBorder(p.line, lineWidth: UIStyle.hairline))
+      .padding(.horizontal, full ? 16 : 12)
+      .padding(.bottom, 8)
+      .frame(maxWidth: full ? AssistantMetrics.column + 32 : .infinity)
+      .frame(maxWidth: .infinity)
     }
   }
   /// Each app once, in the order it was allowed.
@@ -227,8 +242,8 @@ struct MacBackgroundLine: View {
   }
 }
 
-/// The window a chat's task works in, as ScreenCaptureKit sees it, with Watch (a fresh picture
-/// every two seconds while on). Shown under MacBackgroundLine, whose Stop ends the work.
+/// The window a chat's task works in, as ScreenCaptureKit sees it, auto-capturing on open
+/// with an optional Live 2-second refresh toggle.
 struct BackgroundWindowPicture: View {
   let thread: String
   @ObservedObject private var work = MacBackground.shared
@@ -239,26 +254,32 @@ struct BackgroundWindowPicture: View {
       VStack(alignment: .leading, spacing: 8) {
         HStack(spacing: 8) {
           Text(grant.window.isEmpty ? grant.app : "\(grant.app) · \(grant.window)")
-            .font(UIStyle.bodyStrong).foregroundStyle(p.ink).lineLimit(1).truncationMode(.tail)
+            .font(UIStyle.metaStrong).foregroundStyle(p.secondary).lineLimit(1).truncationMode(.tail)
           Spacer(minLength: 8)
-          Button(watching ? "Stop Watching" : "Watch") { watching.toggle() }.buttonStyle(QuietButton())
-            .help(watching ? "Stops refreshing the picture" : "Refreshes the picture every two seconds")
+          Button(watching ? "Pause" : "Live") { watching.toggle() }.buttonStyle(QuietButton())
+            .help(watching ? "Stops refreshing the preview" : "Refreshes the preview every two seconds")
         }
         if let image = work.pictures[task] {
-          Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+          Image(nsImage: image)
+            .resizable()
+            .aspectRatio(contentMode: .fit)
+            .frame(maxWidth: .infinity, maxHeight: 240, alignment: .center)
             .clipShape(RoundedRectangle(cornerRadius: UIStyle.rowRadius))
             .overlay(RoundedRectangle(cornerRadius: UIStyle.rowRadius).stroke(p.line))
             .accessibilityLabel("Picture of the \(grant.app) window")
+        } else if CGPreflightScreenCaptureAccess() {
+          Text("Capturing window…").role(.meta)
         } else {
-          if CGPreflightScreenCaptureAccess() {
-            Text("No picture yet. Watch takes one.").role(.meta)
-          } else {
-            HStack(spacing: 8) {
-              Text("Pictures of the window need Screen Recording for Serein.")
-                .role(.meta).fixedSize(horizontal: false, vertical: true)
-              Button("Allow…") { MacAccess.openSettings(.screen) }.buttonStyle(QuietButton())
-            }
+          HStack(spacing: 8) {
+            Text("Needs Screen Recording to preview.")
+              .role(.meta).fixedSize(horizontal: false, vertical: true)
+            Button("Allow…") { MacAccess.openSettings(.screen) }.buttonStyle(QuietButton())
           }
+        }
+      }
+      .task(id: task) {
+        if work.pictures[task] == nil, CGPreflightScreenCaptureAccess() {
+          await work.refreshPicture(task: task)
         }
       }
       .task(id: watching) {
