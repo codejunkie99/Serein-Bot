@@ -415,10 +415,12 @@ import SereinCore
       }
       summary = (element != nil || ocrNode != nil) ? "Click “\(label)”" : "Click at \(a["x"] ?? 0), \(a["y"] ?? 0)"
     case "type":
-      guard let text = a["text"] as? String, element != nil else {
-        throw SereinError.invalid("type needs a ref and text")
+      guard let text = a["text"] as? String else {
+        throw SereinError.invalid("type needs text")
       }
-      summary = "Type “\(String(text.prefix(80)))” into “\(label)”"
+      summary = element != nil
+        ? "Type “\(String(text.prefix(80)))” into “\(label)”"
+        : "Type “\(String(text.prefix(80)))” into focused control"
     case "key":
       guard let key = a["key"] as? String, MacKey.parse(key) != nil else {
         throw SereinError.invalid("key must be a key name such as Return, Escape, Tab, Down or Cmd-S")
@@ -468,8 +470,14 @@ import SereinCore
         throw SereinError.invalid("hover needs a ref or x and y")
       }
       summary = element != nil || ocrNode != nil ? "Hover over “\(label)”" : "Hover at \(a["x"] ?? 0), \(a["y"] ?? 0)"
+    case "double_click", "right_click":
+      guard element != nil || ocrNode != nil || (a["x"] != nil && a["y"] != nil) else {
+        throw SereinError.invalid("\(kind) needs a ref or x and y")
+      }
+      let verb = kind == "double_click" ? "Double-click" : "Right-click"
+      summary = (element != nil || ocrNode != nil) ? "\(verb) “\(label)”" : "\(verb) at \(a["x"] ?? 0), \(a["y"] ?? 0)"
     case "confirm", "increment", "decrement", "menu", "select":
-      guard background != nil else { throw SereinError.invalid("kind must be click, type, key, scroll, open_url, menu_bar, drag, hover or select_option") }
+      guard background != nil else { throw SereinError.invalid("kind must be click, double_click, right_click, type, key, scroll, open_url, menu_bar, drag, hover or select_option") }
       guard element != nil else { throw SereinError.invalid("\(kind) needs a ref") }
       let verbs = ["confirm": "Confirm", "increment": "Increase", "decrement": "Decrease",
                    "menu": "Open the menu of", "select": "Select"]
@@ -482,8 +490,8 @@ import SereinCore
       summary = "Select “\(option)” in “\(label)”"
     default:
       throw SereinError.invalid(background != nil
-        ? "kind must be click, type, key, scroll, open_url, menu_bar, drag, hover, confirm, increment, decrement, menu, select or select_option"
-        : "kind must be click, type, key, scroll, open_url, menu_bar, drag, hover or select_option")
+        ? "kind must be click, double_click, right_click, type, key, scroll, open_url, menu_bar, drag, hover, confirm, increment, decrement, menu, select or select_option"
+        : "kind must be click, double_click, right_click, type, key, scroll, open_url, menu_bar, drag, hover or select_option")
     }
     // Try background silently first; if this control has no background path, seamlessly fall through
     // to foreground mac_act inside the same call unless strict background mode forbids fallback.
@@ -505,12 +513,17 @@ import SereinCore
     let seen = Self.look(element: element, ref: ref, app: app, in: window)
     // A CAPTCHA, a passkey, card details, a code or a password is the person's: never tried, and
     // said to them in plain words before any card. Without a ref only a key step reads the focus.
-    if element != nil || kind == "key",
+    if element != nil || kind == "key" || kind == "type",
       let only = ComputerHold.personOnly(kind: kind, role: seen.role, label: seen.label)
     {
       let words = only.line + " Serein left it for you in \(appName)."
       RelayOrchestrator.shared?.note(words, .refused)
       throw SereinError.invalid(words)
+    }
+    if element == nil, kind == "type", let nowFocused = Self.focused(in: app),
+       Self.hidesValue(nowFocused) || Self.isSecure(nowFocused)
+    {
+      throw SereinError.invalid("This step is yours: that is a password or card field.")
     }
     let seenLabel = kind == "open_url" ? (a["url"] as? String) : (seen.label.isEmpty ? nil : seen.label)
     let step = RelayAutonomy.MacStep(
@@ -579,6 +592,7 @@ import SereinCore
       }
     }
     var hoverTooltip: String?
+    var visualVerifyPoint: CGPoint?
     switch kind {
     case "click":
       if let element {
@@ -588,54 +602,89 @@ import SereinCore
           // Performed silently via Accessibility without foreground takeover.
         } else {
           guard let frame = Self.frame(element) else { throw SereinError.invalid("That control cannot be clicked.") }
-          app.activate()
-          _ = await DesktopAX.waitForSettle(pid: app.processIdentifier, timeoutMs: 80)
-          Self.click(at: CGPoint(x: frame.midX, y: frame.midY))
+          await Self.activateForForeground(app)
+          let pt = CGPoint(x: frame.midX, y: frame.midY)
+          Self.click(at: pt)
+          visualVerifyPoint = pt
         }
       } else if let ocrNode {
-        app.activate()
-        _ = await DesktopAX.waitForSettle(pid: app.processIdentifier, timeoutMs: 80)
-        Self.click(at: CGPoint(x: ocrNode.frame.centerX, y: ocrNode.frame.centerY))
+        await Self.activateForForeground(app)
+        let pt = CGPoint(x: ocrNode.frame.centerX, y: ocrNode.frame.centerY)
+        Self.click(at: pt)
+        visualVerifyPoint = pt
       } else {
-        app.activate()
-        _ = await DesktopAX.waitForSettle(pid: app.processIdentifier, timeoutMs: 80)
-        Self.click(at: CGPoint(x: Self.number(a["x"]), y: Self.number(a["y"])))
+        await Self.activateForForeground(app)
+        let pt = CGPoint(x: Self.number(a["x"]), y: Self.number(a["y"]))
+        Self.click(at: pt)
+        visualVerifyPoint = pt
       }
+    case "double_click":
+      guard let point = Self.resolvePoint(element: element, ocrNode: ocrNode, xVal: a["x"], yVal: a["y"]) else {
+        throw SereinError.invalid("double_click needs a ref or x and y")
+      }
+      await Self.activateForForeground(app)
+      await Self.doubleClick(at: point)
+      if element == nil { visualVerifyPoint = point }
+    case "right_click":
+      guard let point = Self.resolvePoint(element: element, ocrNode: ocrNode, xVal: a["x"], yVal: a["y"]) else {
+        throw SereinError.invalid("right_click needs a ref or x and y")
+      }
+      await Self.activateForForeground(app)
+      await Self.rightClick(at: point)
     case "type":
       let text = a["text"] as? String ?? ""
-      guard let element else { break }
-      AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
-      if AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFTypeRef) != .success {
-        app.activate()
-        _ = await DesktopAX.waitForSettle(pid: app.processIdentifier, timeoutMs: 80)
-        Self.press(MacKey(code: 0, command: true))
-        Self.press(MacKey(code: 51))
-        if text.count >= 24 {
-          Self.pasteText(text)
-        } else {
-          Self.typeText(text)
+      if let element {
+        AXUIElementSetAttributeValue(element, kAXFocusedAttribute as CFString, kCFBooleanTrue)
+        var axApplied = false
+        if AXUIElementSetAttributeValue(element, kAXValueAttribute as CFString, text as CFTypeRef) == .success {
+          let readback = Self.string(element, kAXValueAttribute) ?? ""
+          axApplied = (readback == text)
+        }
+        if !axApplied {
+          await Self.activateForForeground(app)
+          if let frame = Self.frame(element), frame.width > 0, frame.height > 0 {
+            Self.click(at: CGPoint(x: frame.midX, y: frame.midY))
+            try? await Task.sleep(nanoseconds: 35_000_000)
+          }
+          Self.press(MacKey(code: 0, command: true))
+          try? await Task.sleep(nanoseconds: 20_000_000)
+          Self.press(MacKey(code: 51))
+          try? await Task.sleep(nanoseconds: 20_000_000)
+          await Self.typeText(text)
+        }
+      } else {
+        if let nowFocused = Self.focused(in: app), Self.hidesValue(nowFocused) || Self.isSecure(nowFocused) {
+          throw SereinError.invalid("This step is yours: that is a password or card field.")
+        }
+        await Self.activateForForeground(app)
+        if (a["replace"] as? Bool) == true {
+          Self.press(MacKey(code: 0, command: true))
+          try? await Task.sleep(nanoseconds: 20_000_000)
+          Self.press(MacKey(code: 51))
+          try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        await Self.typeText(text)
+        if let cursorLoc = CGEvent(source: nil)?.location {
+          visualVerifyPoint = cursorLoc
         }
       }
     case "key":
       let key = MacKey.parse(a["key"] as? String ?? "")!
-      app.activate()
-      _ = await DesktopAX.waitForSettle(pid: app.processIdentifier, timeoutMs: 80)
+      await Self.activateForForeground(app)
       Self.press(key)
     case "scroll":
       let direction = a["direction"] as? String ?? "down"
       let target = element.flatMap(Self.frame)
         ?? Self.frontWindow(AXUIElementCreateApplication(app.processIdentifier)).flatMap(Self.frame)
       guard let target else { throw SereinError.invalid("Nothing to scroll.") }
-      app.activate()
-      _ = await DesktopAX.waitForSettle(pid: app.processIdentifier, timeoutMs: 80)
+      await Self.activateForForeground(app)
       Self.scroll(at: CGPoint(x: target.midX, y: target.midY), up: direction == "up")
     case "drag":
       guard let start = Self.resolvePoint(element: element, ocrNode: ocrNode, xVal: a["x"], yVal: a["y"]),
             let end = Self.resolvePoint(element: toElement, ocrNode: toOcrNode, xVal: a["to_x"], yVal: a["to_y"])
       else { throw SereinError.invalid("drag needs ref + to_ref or x/y + to_x/to_y") }
-      let steps = max(4, min((a["steps"] as? Int) ?? 12, 40))
-      app.activate()
-      _ = await DesktopAX.waitForSettle(pid: app.processIdentifier, timeoutMs: 80)
+      let steps = max(10, min((a["steps"] as? Int) ?? 18, 45))
+      await Self.activateForForeground(app)
       await Self.drag(from: start, to: end, steps: steps, pid: nil)
     case "hover":
       guard let point = Self.resolvePoint(element: element, ocrNode: ocrNode, xVal: a["x"], yVal: a["y"]) else {
@@ -645,8 +694,7 @@ import SereinCore
       let defaultDur = wantTooltip ? 1_300 : 500
       let rawDuration = (a["duration_ms"] as? Int) ?? Int(Self.number(a["duration_ms"]))
       let durationMs = max(50, min(rawDuration > 0 ? rawDuration : defaultDur, 5_000))
-      app.activate()
-      _ = await DesktopAX.waitForSettle(pid: app.processIdentifier, timeoutMs: 80)
+      await Self.activateForForeground(app)
       let startLoc = CGEvent(source: nil)?.location ?? point
       for stepIdx in 1...4 {
         let t = CGFloat(stepIdx) / 4.0
@@ -742,6 +790,13 @@ import SereinCore
       out["verification"] = "Observe the app again before reporting completion."
     }
     if fellBackToForeground { out["background_fallback"] = true }
+    if let pt = visualVerifyPoint,
+       (out["delta"] as? [String])?.isEmpty != false,
+       out["control"] == nil,
+       let readback = await Self.readCropAround(point: pt, pid: pid)
+    {
+      out["ocr_readback"] = readback
+    }
     return out
   }
 
@@ -900,9 +955,9 @@ import SereinCore
     case appendSelectionText(String)
     /// Text at the empty cursor of a multi-line text area, so the rest of a note stays.
     case insertText(String)
-    /// Web / React input fallback (Comet, Safari, Chrome, Electron): focus via Accessibility and post
-    /// Unicode keystrokes directly to the app's PID without bringing the app forward or moving the pointer.
-    case pidText(String, AXUIElement)
+    /// Web / React / Calc / GnuCash input fallback: focus via Accessibility (or current focus) and
+    /// post Unicode keystrokes directly to the app's PID without bringing the app forward or moving the pointer.
+    case pidText(String, AXUIElement?)
     /// One key to the app's process, for its focused (or newly focused) control, or directly to PID.
     case key(MacKey, focus: AXUIElement?, needsFocus: Bool)
     /// A scroll bar moved a tenth of its range.
@@ -966,9 +1021,18 @@ import SereinCore
       else { throw foreground }
       return .selectOption(option, element)
     case "type":
-      guard let element, let text = a["text"] as? String else { throw foreground }
-      // Text roles including Safari/Comet search fields and contenteditable web groups.
-      let textRoles: Set<String> = ["AXTextField", "AXTextArea", "AXComboBox", "AXSearchField", "AXGroup", "AXWebArea"]
+      guard let text = a["text"] as? String else { throw foreground }
+      guard let element else {
+        if let nowFocused = focused(in: app), hidesValue(nowFocused) || isSecure(nowFocused) {
+          throw SereinError.invalid("This step is yours: that is a password or card field.")
+        }
+        return .pidText(text, nil)
+      }
+      // Text roles including Safari/Comet search fields, contenteditable groups, and Calc/GnuCash cells.
+      let textRoles: Set<String> = [
+        "AXTextField", "AXTextArea", "AXComboBox", "AXSearchField",
+        "AXGroup", "AXWebArea", "AXCell", "AXTable", "AXScrollArea", "AXUnknown",
+      ]
       let elemRole = role(element) ?? ""
       guard textRoles.contains(elemRole) else { throw foreground }
       if elemRole == "AXTextArea" {
@@ -1109,7 +1173,7 @@ import SereinCore
         _ = Self.postKeyToPid(pid: pid, key: "Cmd-A")
         _ = Self.postKeyToPid(pid: pid, key: "Delete")
       }
-      Self.postText(text, to: pid)
+      await Self.postText(text, to: pid)
       _ = await DesktopAX.waitForSettle(pid: pid, timeoutMs: 60)
       let afterPost = Self.string(element, kAXValueAttribute) ?? ""
       if afterPost != text, !text.isEmpty, afterPost.isEmpty {
@@ -1136,10 +1200,14 @@ import SereinCore
         AXUIElementSetAttributeValue(element, kAXSelectedTextAttribute as CFString, text as CFTypeRef) == .success
       else { throw foreground }
     case .pidText(let text, let target):
-      guard await Self.focusForBackgroundInput(target, in: app, appName: appName) else {
-        throw foreground
+      if let target {
+        guard await Self.focusForBackgroundInput(target, in: app, appName: appName) else {
+          throw foreground
+        }
+      } else if let nowFocused = Self.focused(in: app), Self.hidesValue(nowFocused) || Self.isSecure(nowFocused) {
+        throw SereinError.invalid("Focus in \(appName) is on a password or card field now, so no text was sent. That field is the user's.")
       }
-      Self.postText(text, to: pid)
+      await Self.postText(text, to: pid)
     case .key(let key, let focus, let needsFocus):
       if let focus {
         if needsFocus {
@@ -1524,15 +1592,16 @@ import SereinCore
   }
 
   /// Posts Unicode text directly to one process PID without activating the app or moving the pointer.
-  static func postText(_ text: String, to pid: pid_t) {
+  static func postText(_ text: String, to pid: pid_t) async {
     let source = CGEventSource(stateID: .privateState)
-    for scalar in text.utf16 {
+    for scalar in typeTextUnits(for: text) {
       var unit = scalar
       for down in [true, false] {
         guard let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down) else { continue }
         event.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
         event.postToPid(pid)
       }
+      try? await Task.sleep(nanoseconds: 1_500_000)
     }
   }
 
@@ -1813,10 +1882,58 @@ import SereinCore
     }
   }
 
+  /// Captures a tight crop around `point` in `pid` and runs `.fast` Vision OCR (~15ms)
+  /// so canvas/VCL/GTK edits (Calc, GnuCash, Google Docs, Figma) return immediate visual verification.
+  static func readCropAround(point: CGPoint, pid: pid_t, width: CGFloat = 460, height: CGFloat = 88) async -> String? {
+    guard CGPreflightScreenCaptureAccess() else { return nil }
+    let crop = CGRect(
+      x: max(0, point.x - width * 0.5),
+      y: max(0, point.y - height * 0.5),
+      width: width,
+      height: height
+    )
+    guard let cg = CGWindowListCreateImage(crop, .optionOnScreenOnly, kCGNullWindowID, [.bestResolution]),
+          let ocr = try? await DesktopOCR.recognize(cgImage: cg, windowFrame: crop, existingAXNodes: [], accurate: false)
+    else { return nil }
+    let text = ocr.readingText.trimmingCharacters(in: .whitespacesAndNewlines)
+    return text.isEmpty ? nil : String(text.prefix(240))
+  }
+
+  static var nextDragEventNumber: Int64 = 100
+
+  static func allocateDragEventNumber() -> Int64 {
+    nextDragEventNumber += 1
+    return nextDragEventNumber
+  }
+
+  static func typeTextUnits(for text: String) -> [UInt16] {
+    Array(text.utf16)
+  }
+
+  static func activateForForeground(_ app: NSRunningApplication, window: AXUIElement? = nil) async {
+    let pid = app.processIdentifier
+    let root = AXUIElementCreateApplication(pid)
+    let win = window ?? frontWindow(root)
+    if let win {
+      _ = AXUIElementPerformAction(win, kAXRaiseAction as CFString)
+      _ = AXUIElementSetAttributeValue(win, kAXMainAttribute as CFString, kCFBooleanTrue)
+    }
+    _ = AXUIElementSetAttributeValue(root, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+    _ = app.activate(options: [.activateAllWindows, .activateIgnoringOtherApps])
+    let deadline = DispatchTime.now().uptimeNanoseconds + 350_000_000
+    while NSWorkspace.shared.frontmostApplication?.processIdentifier != pid,
+          DispatchTime.now().uptimeNanoseconds < deadline
+    {
+      try? await Task.sleep(nanoseconds: 15_000_000)
+    }
+    try? await Task.sleep(nanoseconds: 35_000_000)
+  }
+
   static func drag(
     from start: CGPoint, to end: CGPoint, steps: Int, pid: pid_t?, windowID: CGWindowID? = nil
   ) async {
-    let source = pid != nil ? CGEventSource(stateID: .hidSystemState) : nil
+    let source = CGEventSource(stateID: .hidSystemState)
+    let eventNum = Self.allocateDragEventNumber()
     var prev = start
     func send(_ type: CGEventType, at point: CGPoint) {
       guard let ev = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left) else {
@@ -1829,9 +1946,9 @@ import SereinCore
       if let pid, let targetPidField = CGEventField(rawValue: 40) {
         ev.setIntegerValueField(targetPidField, value: Int64(pid))
       }
-      ev.setIntegerValueField(.mouseEventClickState, value: 1)
-      ev.setIntegerValueField(.mouseEventNumber, value: 1)
-      ev.setDoubleValueField(.mouseEventPressure, value: type == .leftMouseUp ? 0.0 : 1.0)
+      ev.setIntegerValueField(.mouseEventClickState, value: type == .mouseMoved ? 0 : 1)
+      ev.setIntegerValueField(.mouseEventNumber, value: eventNum)
+      ev.setDoubleValueField(.mouseEventPressure, value: (type == .leftMouseUp || type == .mouseMoved) ? 0.0 : 1.0)
       ev.setIntegerValueField(.mouseEventDeltaX, value: Int64((point.x - prev.x).rounded()))
       ev.setIntegerValueField(.mouseEventDeltaY, value: Int64((point.y - prev.y).rounded()))
       prev = point
@@ -1842,20 +1959,33 @@ import SereinCore
       }
     }
     if pid == nil {
+      CGWarpMouseCursorPosition(start)
+      CGAssociateMouseAndMouseCursorPosition(1)
       send(.mouseMoved, at: start)
-      try? await Task.sleep(nanoseconds: 30_000_000)
+      try? await Task.sleep(nanoseconds: 45_000_000)
     }
     send(.leftMouseDown, at: start)
-    try? await Task.sleep(nanoseconds: 50_000_000)
+    try? await Task.sleep(nanoseconds: 70_000_000)
+    let dx = end.x - start.x
+    let dy = end.y - start.y
+    let dist = hypot(dx, dy)
+    if dist >= 6.0 {
+      let ux = dx / dist
+      let uy = dy / dist
+      send(.leftMouseDragged, at: CGPoint(x: start.x + ux * 5.0, y: start.y + uy * 5.0))
+      try? await Task.sleep(nanoseconds: 45_000_000)
+    }
     for i in 1...steps {
       let t = CGFloat(i) / CGFloat(steps)
-      let p = CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t)
+      let p = CGPoint(x: start.x + dx * t, y: start.y + dy * t)
       try? await Task.sleep(nanoseconds: 18_000_000)
       send(.leftMouseDragged, at: p)
     }
-    try? await Task.sleep(nanoseconds: 100_000_000)
+    try? await Task.sleep(nanoseconds: 60_000_000)
+    send(.leftMouseDragged, at: end)
+    try? await Task.sleep(nanoseconds: 60_000_000)
     send(.leftMouseUp, at: end)
-    try? await Task.sleep(nanoseconds: 40_000_000)
+    try? await Task.sleep(nanoseconds: 70_000_000)
   }
 
   // MARK: synthetic input (only when an accessibility action is not enough)
@@ -1879,6 +2009,31 @@ import SereinCore
         .post(tap: .cghidEventTap)
     }
   }
+  static func doubleClick(at point: CGPoint) async {
+    let source = CGEventSource(stateID: .hidSystemState)
+    CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
+      .post(tap: .cghidEventTap)
+    try? await Task.sleep(nanoseconds: 20_000_000)
+    for clickState in [1, 2] {
+      for type in [CGEventType.leftMouseDown, .leftMouseUp] {
+        let ev = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)
+        ev?.setIntegerValueField(.mouseEventClickState, value: Int64(clickState))
+        ev?.post(tap: .cghidEventTap)
+      }
+      try? await Task.sleep(nanoseconds: clickState == 1 ? 30_000_000 : 40_000_000)
+    }
+  }
+  static func rightClick(at point: CGPoint) async {
+    let source = CGEventSource(stateID: .hidSystemState)
+    CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left)?
+      .post(tap: .cghidEventTap)
+    try? await Task.sleep(nanoseconds: 20_000_000)
+    for type in [CGEventType.rightMouseDown, .rightMouseUp] {
+      CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .right)?
+        .post(tap: .cghidEventTap)
+    }
+    try? await Task.sleep(nanoseconds: 40_000_000)
+  }
   static func flags(_ key: MacKey) -> CGEventFlags {
     var flags = CGEventFlags()
     if key.command { flags.insert(.maskCommand) }
@@ -1888,20 +2043,24 @@ import SereinCore
     return flags
   }
   static func press(_ key: MacKey) {
+    let source = CGEventSource(stateID: .hidSystemState)
     for down in [true, false] {
-      let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key.code), keyDown: down)
+      let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key.code), keyDown: down)
       event?.flags = flags(key)
       event?.post(tap: .cghidEventTap)
+      if down { usleep(8_000) }
     }
   }
-  static func typeText(_ text: String) {
-    for chunk in text.utf16.chunked(20) {
-      var units = chunk
+  static func typeText(_ text: String) async {
+    let source = CGEventSource(stateID: .hidSystemState)
+    for scalar in typeTextUnits(for: text) {
+      var unit = scalar
       for down in [true, false] {
-        let event = CGEvent(keyboardEventSource: nil, virtualKey: 0, keyDown: down)
-        event?.keyboardSetUnicodeString(stringLength: units.count, unicodeString: &units)
+        let event = CGEvent(keyboardEventSource: source, virtualKey: 0, keyDown: down)
+        event?.keyboardSetUnicodeString(stringLength: 1, unicodeString: &unit)
         event?.post(tap: .cghidEventTap)
       }
+      try? await Task.sleep(nanoseconds: 2_000_000)
     }
   }
   static func scroll(at point: CGPoint, up: Bool) {

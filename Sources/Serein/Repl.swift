@@ -305,6 +305,108 @@ import SereinCore
         for (const [l, n] of old) for (let i = 0; i < n; i++) diff.push('- ' + l);
         return { url: this.url, title: this.title, tree: tree.join('\n'), diff: diff.join('\n') };
       }
+      locator(target, options = {}) {
+        const q = target && typeof target === 'object' ? { ...target, ...options } : { name: target, ...options };
+        return new Locator(this, q);
+      }
+      getByRole(role, options = {}) { return new Locator(this, { role, ...options }); }
+      getByLabel(text, options = {}) { return new Locator(this, { name: text, ...options }); }
+      getByText(text, options = {}) { return new Locator(this, { name: text, ...options }); }
+      async waitForText(text, timeoutMs = 4000) {
+        const want = __norm(text);
+        const deadline = Date.now() + timeoutMs;
+        while (true) {
+          if (!this.page) await this.read();
+          if (__norm(this.text).includes(want)) return true;
+          const rem = deadline - Date.now();
+          if (rem <= 0) break;
+          await sleep(Math.min(150, rem));
+          await this.read();
+        }
+        throw new Error('Timed out waiting for text: ' + JSON.stringify(text));
+      }
+      async waitForURL(substr, timeoutMs = 4000) {
+        const want = String(substr);
+        const deadline = Date.now() + timeoutMs;
+        while (true) {
+          if (!this.page) await this.read();
+          if (String(this.url ?? '').includes(want)) return this.url;
+          const rem = deadline - Date.now();
+          if (rem <= 0) break;
+          await sleep(Math.min(150, rem));
+          await this.read();
+        }
+        throw new Error('Timed out waiting for URL containing: ' + JSON.stringify(substr));
+      }
+      async fillForm(fields, opts = {}) {
+        const entries = Array.isArray(fields) ? fields : Object.entries(fields || {});
+        if (!this.page) await this.read();
+        const filled = [];
+        for (const [target, val] of entries) {
+          if (typeof val === 'boolean') {
+            const el = this.find(target, { role: 'checkbox' }) ?? this.find(target);
+            if (!el) throw new Error('No checkbox matches ' + JSON.stringify(target));
+            if (!!el.checked !== val) await this.click(el.ref);
+          } else {
+            const el = this.find(target);
+            const r = __norm(el?.role);
+            if (el && (r === 'select' || r === 'combobox' || r === 'listbox')) {
+              await this.select(el.ref, String(val));
+            } else {
+              await this.fill(target, String(val));
+            }
+          }
+          filled.push(target);
+        }
+        if (opts.submit) {
+          const r = await this.click(opts.submit);
+          return { ok: true, filled, submitted: true, url: r.url ?? this.url };
+        }
+        return { ok: true, filled, url: this.url };
+      }
+    }
+    class Locator {
+      constructor(tab, query) { this.tab = tab; this.query = query; }
+      first() { return new Locator(this.tab, { ...this.query, nth: 0 }); }
+      nth(i) { return new Locator(this.tab, { ...this.query, nth: i }); }
+      async waitFor(timeoutMs = 4000) {
+        const deadline = Date.now() + timeoutMs;
+        while (true) {
+          if (!this.tab.page) await this.tab.read();
+          const hit = this.tab.find(this.query);
+          if (hit) return hit;
+          const rem = deadline - Date.now();
+          if (rem <= 0) break;
+          await sleep(Math.min(120, rem));
+          await this.tab.read();
+        }
+        throw new Error('Timed out waiting for locator ' + JSON.stringify(this.query));
+      }
+      async isVisible() {
+        if (!this.tab.page) await this.tab.read();
+        return !!this.tab.find(this.query);
+      }
+      async click(timeoutMs = 3000) {
+        const el = await this.waitFor(timeoutMs);
+        return this.tab.click(el.ref);
+      }
+      async fill(text, timeoutMs = 3000) {
+        const el = await this.waitFor(timeoutMs);
+        return this.tab.fill(el.ref, text);
+      }
+      async select(value, timeoutMs = 3000) {
+        const el = await this.waitFor(timeoutMs);
+        return this.tab.select(el.ref, value);
+      }
+      async press(key, timeoutMs = 3000) {
+        const el = await this.waitFor(timeoutMs);
+        return this.tab.press(el.ref, key);
+      }
+      async textContent() {
+        if (!this.tab.page) await this.tab.read();
+        const el = this.tab.find(this.query);
+        return el ? (el.label ?? el.value ?? '') : null;
+      }
     }
     const tab = t => new Tab(t && typeof t === 'object' ? (t.id ?? t.tab) : t);
     Object.defineProperty(globalThis, 'page', { get: () => (__tabID ? new Tab(__tabID) : null), configurable: true });

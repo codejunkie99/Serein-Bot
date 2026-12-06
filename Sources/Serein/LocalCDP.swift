@@ -105,8 +105,11 @@ actor LocalCDP {
         const s = getComputedStyle(el);
         return s.display !== 'none' && s.visibility !== 'hidden';
       };
-      const css = el => {
-        if (el.id) return '#' + CSS.escape(el.id);
+      const localCss = (el, root) => {
+        if (el.id) {
+          const esc = '#' + CSS.escape(el.id);
+          if ((root || document).querySelectorAll(esc).length === 1) return esc;
+        }
         const parts = [];
         let cur = el;
         for (let i = 0; i < 4 && cur && cur.nodeType === 1; i++) {
@@ -119,31 +122,53 @@ actor LocalCDP {
         }
         return parts.join(' > ');
       };
-      const nodes = [...document.querySelectorAll('a,button,input,textarea,select,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=textbox]')];
+      const CONTROLS_SEL = 'a,button,input,textarea,select,[role=button],[role=link],[role=checkbox],[role=radio],[role=tab],[role=textbox],[role=combobox],[role=menuitem],[role=switch]';
       const controls = [];
-      for (const el of nodes) {
-        if (!vis(el) || controls.length >= 250) continue;
-        const tag = el.tagName.toLowerCase();
-        const type = (el.getAttribute('type') || '').toLowerCase();
-        const isPassword = tag === 'input' && type === 'password';
-        const r = el.getBoundingClientRect();
-        const labelEl = el.id ? document.querySelector('label[for="' + CSS.escape(el.id) + '"]') : null;
-        const label = (el.getAttribute('aria-label') || labelEl?.innerText || el.innerText || el.getAttribute('placeholder') || el.getAttribute('name') || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
-        const item = {
-          selector: css(el),
-          role: el.getAttribute('role') || (tag === 'input' ? (type || 'textbox') : tag),
-          label,
-          disabled: !!el.disabled,
-          rect: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)],
-        };
-        if (isPassword) {
-          item.secure = 'password';
-        } else if (tag === 'input' || tag === 'textarea' || tag === 'select') {
-          if (type === 'checkbox' || type === 'radio') item.checked = !!el.checked;
-          else item.value = String(el.value ?? '').slice(0, 120);
+      const walk = (root, prefix, depth, inShadow, inFrame) => {
+        if (!root || depth > 4 || controls.length >= 250) return;
+        const els = root.querySelectorAll ? root.querySelectorAll('*') : [];
+        for (const el of els) {
+          if (controls.length >= 250) break;
+          if (el.matches && el.matches(CONTROLS_SEL) && vis(el)) {
+            const tag = el.tagName.toLowerCase();
+            const type = (el.getAttribute('type') || '').toLowerCase();
+            const isPassword = tag === 'input' && type === 'password';
+            const r = el.getBoundingClientRect();
+            const labelEl = el.id && root.querySelector ? root.querySelector('label[for="' + CSS.escape(el.id) + '"]') : null;
+            const label = (el.getAttribute('aria-label') || labelEl?.innerText || el.innerText || el.getAttribute('placeholder') || el.getAttribute('name') || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
+            const ownSel = localCss(el, root);
+            const fullSel = prefix ? (prefix + ' >>> ' + ownSel) : ownSel;
+            const item = {
+              selector: fullSel,
+              role: el.getAttribute('role') || (tag === 'input' ? (type || 'textbox') : tag),
+              label,
+              disabled: !!el.disabled,
+              rect: [Math.round(r.x), Math.round(r.y), Math.round(r.width), Math.round(r.height)],
+            };
+            if (inShadow) item.inShadow = true;
+            if (inFrame) item.inFrame = true;
+            if (isPassword) {
+              item.secure = 'password';
+            } else if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+              if (type === 'checkbox' || type === 'radio') item.checked = !!el.checked;
+              else item.value = String(el.value ?? '').slice(0, 120);
+            }
+            controls.push(item);
+          }
+          if (el.shadowRoot) {
+            const hostSel = localCss(el, root);
+            walk(el.shadowRoot, prefix ? (prefix + ' >>> ' + hostSel) : hostSel, depth + 1, true, inFrame);
+          }
+          if (el.tagName === 'IFRAME') {
+            try {
+              if (el.contentDocument) {
+                walk(el.contentDocument, '', depth + 1, inShadow, true);
+              }
+            } catch {}
+          }
         }
-        controls.push(item);
-      }
+      };
+      walk(document, '', 0, false, false);
       return { title: document.title, url: location.href, controls };
     })()
     """
@@ -152,17 +177,189 @@ actor LocalCDP {
     throw SereinError.invalid("CDP snapshot returned unexpected payload.")
   }
 
-  func act(port: Int, pageIndex: Int = 0, kind: String, selector: String, text: String? = nil) async throws -> [String: Any] {
-    let cleanKind = kind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-    guard ["click", "fill", "select", "check"].contains(cleanKind) else {
-      throw SereinError.invalid("CDP act kind must be click, fill, select, or check.")
+  /// Compact ARIA distiller over CDP `Accessibility.getFullAXTree`.
+  nonisolated static func compactAXTree(from rawNodes: [[String: Any]], limit: Int = 200) -> [[String: Any]] {
+    let skipRoles: Set<String> = ["none", "generic", "inlinetextbox", "linebreak", "rootwebarea", "webarea"]
+    var out: [[String: Any]] = []
+    out.reserveCapacity(min(limit, rawNodes.count))
+    for node in rawNodes {
+      if out.count >= limit { break }
+      if (node["ignored"] as? Bool) == true { continue }
+      let roleObj = node["role"] as? [String: Any]
+      let role = (roleObj?["value"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      let lowerRole = role.lowercased()
+      if role.isEmpty || skipRoles.contains(lowerRole) { continue }
+      let nameObj = node["name"] as? [String: Any]
+      let name = (nameObj?["value"] as? String ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      let valObj = node["value"] as? [String: Any]
+      let val = valObj?["value"] as? String
+      if name.isEmpty && (val ?? "").isEmpty { continue }
+      var item: [String: Any] = ["role": role, "name": String(name.prefix(120))]
+      if let val, !val.isEmpty { item["value"] = String(val.prefix(120)) }
+      if let backendID = node["backendDOMNodeId"] as? Int { item["backendDOMNodeId"] = backendID }
+      if let props = node["properties"] as? [[String: Any]] {
+        for prop in props {
+          guard let propName = prop["name"] as? String,
+                let propVal = (prop["value"] as? [String: Any])?["value"]
+          else { continue }
+          if propName == "checked" {
+            if let b = propVal as? Bool { item["checked"] = b }
+            else if let s = propVal as? String { item["checked"] = (s == "true") }
+          } else if propName == "expanded", let b = propVal as? Bool {
+            item["expanded"] = b
+          }
+        }
+      }
+      out.append(item)
     }
+    return out
+  }
+
+  func axSnapshot(port: Int, pageIndex: Int = 0) async throws -> [String: Any] {
+    let res = try await sendCommand(port: port, pageIndex: pageIndex, method: "Accessibility.getFullAXTree", params: [:])
+    let rawNodes = (res["nodes"] as? [[String: Any]]) ?? []
+    return [
+      "nodes": Self.compactAXTree(from: rawNodes),
+      "total": rawNodes.count,
+    ]
+  }
+
+  func act(
+    port: Int, pageIndex: Int = 0, kind: String, selector: String,
+    text: String? = nil, trusted: Bool = false
+  ) async throws -> [String: Any] {
+    let cleanKind = kind.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard ["click", "double_click", "hover", "fill", "select", "check", "press", "type"].contains(cleanKind) else {
+      throw SereinError.invalid("CDP act kind must be click, double_click, hover, fill, select, check, press, or type.")
+    }
+    let resolverJS = """
+      const __resolvePiercing = (sel) => {
+        if (!sel) return null;
+        const parts = String(sel).split(' >>> ').map(s => s.trim()).filter(Boolean);
+        let root = document;
+        let el = null;
+        for (let i = 0; i < parts.length; i++) {
+          el = root.querySelector ? root.querySelector(parts[i]) : null;
+          if (!el) break;
+          if (i + 1 < parts.length) {
+            if (!el.shadowRoot) { el = null; break; }
+            root = el.shadowRoot;
+          }
+        }
+        if (el) return el;
+        const frames = document.querySelectorAll('iframe');
+        for (const f of frames) {
+          try {
+            if (!f.contentDocument) continue;
+            const hit = f.contentDocument.querySelector(parts[parts.length - 1] || sel);
+            if (hit) return hit;
+          } catch {}
+        }
+        return null;
+      };
+    """
+
+    if cleanKind == "press" {
+      let keyName = (text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+      guard !keyName.isEmpty else { throw SereinError.invalid("CDP press requires a key name.") }
+      if !selector.isEmpty {
+        let selJSON = jsonLiteral(selector)
+        let prep = """
+        (() => {
+          \(resolverJS)
+          const el = __resolvePiercing(\(selJSON));
+          if (!el) return { ok: false, error: 'Element not found for selector' };
+          const tag = el.tagName.toLowerCase();
+          const type = (el.getAttribute('type') || '').toLowerCase();
+          if (tag === 'input' && type === 'password') return { ok: false, error: 'Password fields cannot be automated via CDP.' };
+          el.focus?.();
+          return { ok: true };
+        })()
+        """
+        let prepRes = try await evaluate(port: port, pageIndex: pageIndex, expression: prep) as? [String: Any]
+        if prepRes?["ok"] as? Bool != true {
+          throw SereinError.invalid((prepRes?["error"] as? String) ?? "CDP press target failed.")
+        }
+      }
+      for evType in ["rawKeyDown", "keyUp"] {
+        _ = try await sendCommand(port: port, pageIndex: pageIndex, method: "Input.dispatchKeyEvent", params: [
+          "type": evType,
+          "key": keyName,
+        ])
+      }
+      return ["ok": true, "kind": cleanKind, "key": keyName]
+    }
+
+    if cleanKind == "type" {
+      let typed = text ?? ""
+      let selJSON = jsonLiteral(selector)
+      let prep = """
+      (() => {
+        \(resolverJS)
+        const el = \(selJSON) ? __resolvePiercing(\(selJSON)) : document.activeElement;
+        if (\(selJSON) && !el) return { ok: false, error: 'Element not found for selector' };
+        if (el) {
+          const tag = el.tagName.toLowerCase();
+          const type = (el.getAttribute('type') || '').toLowerCase();
+          if (tag === 'input' && type === 'password') return { ok: false, error: 'Password fields cannot be filled via CDP.' };
+          el.focus?.();
+        }
+        return { ok: true };
+      })()
+      """
+      let prepRes = try await evaluate(port: port, pageIndex: pageIndex, expression: prep) as? [String: Any]
+      if prepRes?["ok"] as? Bool != true {
+        throw SereinError.invalid((prepRes?["error"] as? String) ?? "CDP type target failed.")
+      }
+      _ = try await sendCommand(port: port, pageIndex: pageIndex, method: "Input.insertText", params: ["text": typed])
+      return ["ok": true, "kind": cleanKind, "length": typed.count]
+    }
+
     let selJSON = jsonLiteral(selector)
+    if (cleanKind == "click" && trusted) || cleanKind == "double_click" || cleanKind == "hover" {
+      let boxExpr = """
+      (() => {
+        \(resolverJS)
+        const el = __resolvePiercing(\(selJSON));
+        if (!el) return { ok: false, error: 'Element not found for selector' };
+        const tag = el.tagName.toLowerCase();
+        const type = (el.getAttribute('type') || '').toLowerCase();
+        if (tag === 'input' && type === 'password') return { ok: false, error: 'Password fields cannot be automated via CDP.' };
+        el.scrollIntoView?.({ block: 'center', inline: 'center' });
+        const r = el.getBoundingClientRect();
+        return { ok: true, x: r.left + r.width / 2, y: r.top + r.height / 2 };
+      })()
+      """
+      guard let box = try await evaluate(port: port, pageIndex: pageIndex, expression: boxExpr) as? [String: Any],
+            box["ok"] as? Bool == true,
+            let cx = box["x"] as? Double,
+            let cy = box["y"] as? Double
+      else {
+        throw SereinError.invalid("CDP could not locate element bounds for \(cleanKind).")
+      }
+      _ = try await sendCommand(port: port, pageIndex: pageIndex, method: "Input.dispatchMouseEvent", params: [
+        "type": "mouseMoved", "x": cx, "y": cy,
+      ])
+      if cleanKind == "hover" {
+        return ["ok": true, "kind": cleanKind, "x": cx, "y": cy]
+      }
+      let clicks = cleanKind == "double_click" ? 2 : 1
+      for count in 1...clicks {
+        for evType in ["mousePressed", "mouseReleased"] {
+          _ = try await sendCommand(port: port, pageIndex: pageIndex, method: "Input.dispatchMouseEvent", params: [
+            "type": evType, "x": cx, "y": cy, "button": "left", "clickCount": count,
+          ])
+        }
+      }
+      return ["ok": true, "kind": cleanKind, "selector": selector, "trusted": true]
+    }
+
     let textJSON = jsonLiteral(text ?? "")
     let kindJSON = jsonLiteral(cleanKind)
     let expr = """
     (() => {
-      const el = document.querySelector(\(selJSON));
+      \(resolverJS)
+      const el = __resolvePiercing(\(selJSON));
       if (!el) return { ok: false, error: 'Element not found for selector' };
       const tag = el.tagName.toLowerCase();
       const type = (el.getAttribute('type') || '').toLowerCase();

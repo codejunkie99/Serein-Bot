@@ -842,6 +842,186 @@ import SereinCore
       ))
     }
 
+    do {
+      let t0 = DispatchTime.now().uptimeNanoseconds
+      let repl = DesktopRepl(mode: .mac, defaultBackground: false)
+      var actions: [[String: Any]] = []
+      let res = await repl.run("""
+        const a = app('GnuCash');
+        await a.click({x: 120, y: 240});
+        await a.doubleClick('Checking Account');
+        await a.rightClick({x: 200, y: 300});
+        await a.type('blocked');
+        await a.typeText('DISCREPANCY: OCP-4827; $864.50');
+        await a.keys(['Tab', {type: 'y'}, 'Return'], 5);
+        return 'ok';
+      """) { tool, args in
+        if tool == "mac_observe" {
+          return [
+            "app": "GnuCash",
+            "window": "Accounts",
+            "controls": [
+              ["ref": "m1", "role": "Row", "label": "Checking Account", "frame": [40, 120, 300, 28], "anchor": "row|checking account|0"],
+            ],
+          ]
+        }
+        if tool == "mac_act" {
+          actions.append(args)
+          return ["done": "ok", "window": "Accounts"]
+        }
+        return [:]
+      }
+      let kinds = actions.compactMap { $0["kind"] as? String }
+      let hasClickXY = actions.contains { ($0["kind"] as? String) == "click" && ($0["x"] as? Double) == 120 && ($0["y"] as? Double) == 240 }
+      let hasDbl = actions.contains { ($0["kind"] as? String) == "double_click" && ($0["ref"] as? String) == "m1" }
+      let hasRight = actions.contains { ($0["kind"] as? String) == "right_click" && ($0["x"] as? Double) == 200 && ($0["y"] as? Double) == 300 }
+      let hasType1 = actions.contains { ($0["kind"] as? String) == "type" && ($0["text"] as? String) == "blocked" && $0["ref"] == nil }
+      let hasType2 = actions.contains { ($0["kind"] as? String) == "type" && ($0["text"] as? String) == "DISCREPANCY: OCP-4827; $864.50" && $0["ref"] == nil }
+      let hasKeys = actions.contains { ($0["kind"] as? String) == "key" && ($0["key"] as? String) == "Tab" }
+        && actions.contains { ($0["kind"] as? String) == "type" && ($0["text"] as? String) == "y" }
+        && actions.contains { ($0["kind"] as? String) == "key" && ($0["key"] as? String) == "Return" }
+      let passed = (res["result"] as? String) == "ok" && hasClickXY && hasDbl && hasRight && hasType1 && hasType2 && hasKeys
+      let ms = elapsed(since: t0)
+      reports.append(TaskReport(
+        id: 32, domain: "Wave9", name: "DesktopRepl ref-less typeText, doubleClick, rightClick, click({x,y}), keys",
+        tier: "L1_repl", elapsedMs: ms, llmTurns: 1, cloudPNGs: 0,
+        passed: passed,
+        detail: "kinds=\(kinds) in \(String(format: "%.1f", ms)) ms"
+      ))
+    }
+
+    do {
+      let t0 = DispatchTime.now().uptimeNanoseconds
+      let repl = DesktopRepl(mode: .mac, defaultBackground: false)
+      var drags: [[String: Any]] = []
+      let res = await repl.run("""
+        const a = app('BenchLab');
+        await a.drag('Row 1', 'Row 5', { position: 'below', steps: 18 });
+        await a.drag('Row 5', 'Row 1', { position: 'above' });
+        return 'ok';
+      """) { tool, args in
+        if tool == "mac_observe" {
+          return [
+            "app": "BenchLab",
+            "window": "BenchLab",
+            "controls": (0..<5).map { i in
+              ["ref": "m\(i + 1)", "role": "Row", "label": "Row \(i + 1)", "frame": [30, 46 + i * 36, 400, 36], "anchor": "row|row \(i + 1)|0"]
+            },
+          ]
+        }
+        if tool == "mac_act" && (args["kind"] as? String) == "drag" {
+          drags.append(args)
+          return ["done": "dragged", "window": "BenchLab"]
+        }
+        return [:]
+      }
+      let d1OK = drags.count == 2
+        && (drags[0]["to_x"] as? Int) == 230
+        && (drags[0]["to_y"] as? Int) == 228
+        && (drags[0]["steps"] as? Int) == 18
+      let d2OK = drags.count == 2
+        && (drags[1]["to_x"] as? Int) == 230
+        && (drags[1]["to_y"] as? Int) == 48
+      let ms = elapsed(since: t0)
+      reports.append(TaskReport(
+        id: 33, domain: "Wave9", name: "DesktopRepl drag position above/below edge coordinates",
+        tier: "L1_repl", elapsedMs: ms, llmTurns: 1, cloudPNGs: 0,
+        passed: (res["result"] as? String) == "ok" && d1OK && d2OK,
+        detail: "belowOK=\(d1OK) aboveOK=\(d2OK) in \(String(format: "%.1f", ms)) ms"
+      ))
+    }
+
+    do {
+      let t0 = DispatchTime.now().uptimeNanoseconds
+      let sample = "DISCREPANCY: OCP-4827; $864.50"
+      let units = MacControl.typeTextUnits(for: sample)
+      let roundTrip = String(utf16CodeUnits: units, count: units.count)
+      let n1 = MacControl.allocateDragEventNumber()
+      let n2 = MacControl.allocateDragEventNumber()
+      let passed = units.count == 30 && roundTrip == sample && n2 == n1 + 1
+      let ms = elapsed(since: t0)
+      reports.append(TaskReport(
+        id: 34, domain: "Wave9", name: "Single-unit UTF-16 typeTextUnits + monotonic drag eventNumber",
+        tier: "L1_hid", elapsedMs: ms, llmTurns: 0, cloudPNGs: 0,
+        passed: passed,
+        detail: "units=\(units.count) roundTrip=\(roundTrip == sample) dragSeq=\(n1)->\(n2) in \(String(format: "%.2f", ms)) ms"
+      ))
+    }
+
+    do {
+      let t0 = DispatchTime.now().uptimeNanoseconds
+      let raw: [[String: Any]] = [
+        ["ignored": true, "role": ["value": "button"], "name": ["value": "Hidden"]],
+        ["role": ["value": "generic"], "name": ["value": "Wrapper"]],
+        ["role": ["value": "InlineTextBox"], "name": ["value": "txt"]],
+        ["role": ["value": "button"], "name": ["value": "Submit Order"], "backendDOMNodeId": 42],
+        [
+          "role": ["value": "checkbox"],
+          "name": ["value": "Agree"],
+          "properties": [["name": "checked", "value": ["value": true]]],
+        ],
+      ]
+      let compact = LocalCDP.compactAXTree(from: raw)
+      let passed = compact.count == 2
+        && (compact[0]["role"] as? String) == "button"
+        && (compact[0]["name"] as? String) == "Submit Order"
+        && (compact[0]["backendDOMNodeId"] as? Int) == 42
+        && (compact[1]["role"] as? String) == "checkbox"
+        && (compact[1]["checked"] as? Bool) == true
+      let ms = elapsed(since: t0)
+      reports.append(TaskReport(
+        id: 35, domain: "Sereinwright2", name: "LocalCDP.compactAXTree filters ignored/generic ARIA nodes",
+        tier: "L0_cdp", elapsedMs: ms, llmTurns: 0, cloudPNGs: 0,
+        passed: passed,
+        detail: "kept=\(compact.count)/\(raw.count) in \(String(format: "%.2f", ms)) ms"
+      ))
+    }
+
+    do {
+      let t0 = DispatchTime.now().uptimeNanoseconds
+      let repl = Repl()
+      var clicks: [String] = []
+      var fills: [(String, String)] = []
+      let seedPage: [String: Any] = [
+        "tab": "t1",
+        "url": "https://example.test/form",
+        "title": "Signup",
+        "text": "Welcome",
+        "elements": [
+          ["ref": "e1_1", "role": "input", "label": "Email", "value": ""],
+          ["ref": "e1_2", "role": "checkbox", "label": "Terms", "checked": false],
+          ["ref": "e1_3", "role": "button", "label": "Submit"],
+        ],
+      ]
+      let res = await repl.run("""
+        await page.locator('Email').fill('a@b.com');
+        await page.fillForm({ Terms: true }, { submit: 'Submit' });
+        return await page.getByRole('button', { name: 'Submit' }).isVisible();
+      """, tab: "t1", tabs: [["tab": "t1", "url": "https://example.test/form"]], pages: ["t1": seedPage]) { tool, args in
+        if tool == "fill" {
+          fills.append((args["ref"] as? String ?? "", args["text"] as? String ?? ""))
+          return ["page": seedPage, "result": ["ok": true]]
+        }
+        if tool == "click" {
+          clicks.append(args["ref"] as? String ?? "")
+          return ["page": seedPage, "result": ["ok": true]]
+        }
+        if tool == "read" {
+          return ["page": seedPage]
+        }
+        return [:]
+      }
+      let visible = (res["result"] as? Bool) == true
+      let passed = visible && fills.count == 1 && fills[0] == ("e1_1", "a@b.com") && clicks == ["e1_2", "e1_3"]
+      let ms = elapsed(since: t0)
+      reports.append(TaskReport(
+        id: 36, domain: "Sereinwright2", name: "Repl Playwright locators (getByRole, locator, fillForm)",
+        tier: "L0_web", elapsedMs: ms, llmTurns: 1, cloudPNGs: 0,
+        passed: passed,
+        detail: "visible=\(visible) clicks=\(clicks) fills=\(fills.count) in \(String(format: "%.1f", ms)) ms"
+      ))
+    }
+
     let passedCount = reports.filter(\.passed).count
     let passRate = Double(passedCount) / Double(reports.count) * 100.0
     print("=== SEREIN COMPUTER USE \(reports.count)-TASK BENCHMARK ===")

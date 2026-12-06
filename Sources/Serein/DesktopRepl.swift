@@ -24,7 +24,7 @@ import SereinCore
 
   static let macTools: Set<String> = [
     "mac_observe", "mac_act", "mac_elevate", "jit_run", "jit_compile", "app_schemes", "deep_link",
-    "cdp_pages", "cdp_snapshot", "cdp_act",
+    "cdp_pages", "cdp_snapshot", "cdp_ax_snapshot", "cdp_act",
   ]
   static let computerTools: Set<String> = [
     "computer_observe", "computer_tree", "computer_screenshot", "computer_click", "computer_type",
@@ -165,6 +165,18 @@ import SereinCore
         let snap = try await LocalCDP.shared.snapshot(port: port, pageIndex: pageIndex)
         return jsonString(snap)
       }
+    } else if name == "cdp_ax_snapshot" {
+      guard steps < Self.maxSteps else {
+        return Self.rejected("Step limit: at most \(Self.maxSteps) steps per call.", context)
+      }
+      steps += 1
+      let arguments = (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:]
+      let port = (arguments["port"] as? Int) ?? 9222
+      let pageIndex = (arguments["pageIndex"] as? Int) ?? 0
+      operation = {
+        let snap = try await LocalCDP.shared.axSnapshot(port: port, pageIndex: pageIndex)
+        return jsonString(snap)
+      }
     } else if name == "cdp_act" {
       guard steps < Self.maxSteps else {
         return Self.rejected("Step limit: at most \(Self.maxSteps) steps per call.", context)
@@ -176,8 +188,9 @@ import SereinCore
       let kind = (arguments["kind"] as? String) ?? ""
       let selector = (arguments["selector"] as? String) ?? ""
       let text = arguments["text"] as? String
+      let trusted = (arguments["trusted"] as? Bool) == true
       operation = {
-        let res = try await LocalCDP.shared.act(port: port, pageIndex: pageIndex, kind: kind, selector: selector, text: text)
+        let res = try await LocalCDP.shared.act(port: port, pageIndex: pageIndex, kind: kind, selector: selector, text: text, trusted: trusted)
         return jsonString(res)
       }
     } else {
@@ -573,7 +586,10 @@ import SereinCore
         if (__isHalted(r)) { __halted = true; return r; }
         return r;
       }
-      async drag(from, to, steps = 12) {
+      async drag(from, to, opts = 18) {
+        const isObj = opts && typeof opts === 'object';
+        const steps = isObj ? (opts.steps ?? 18) : (Number(opts) || 18);
+        const position = isObj ? (opts.position ?? 'center') : 'center';
         const args = { app: this.name, kind: 'drag', steps, background: !!this.opts.background };
         if (from && typeof from === 'object' && from.x !== undefined && from.y !== undefined) {
           args.x = from.x;
@@ -584,10 +600,33 @@ import SereinCore
         if (to && typeof to === 'object' && to.x !== undefined && to.y !== undefined) {
           args.to_x = to.x;
           args.to_y = to.y;
+        } else if (position === 'above' || position === 'below') {
+          if (!this.last || this.dirty) await this.observe();
+          let toNode = this.find(to);
+          if (!toNode) {
+            await this.observe();
+            toNode = this.find(to);
+          }
+          if (toNode && Array.isArray(toNode.frame) && toNode.frame.length === 4) {
+            const [fx, fy, fw, fh] = toNode.frame;
+            args.to_x = Math.round(fx + fw / 2);
+            args.to_y = position === 'above' ? Math.round(fy + 2) : Math.round(fy + fh + 2);
+          } else {
+            args.to_ref = await this._ref(to);
+          }
         } else {
           args.to_ref = await this._ref(to);
         }
-        const r = __unwrap(await __tool('mac_act', args));
+        let r;
+        try {
+          r = __unwrap(await __tool('mac_act', args));
+        } catch (err) {
+          const msg = err && (err.message || String(err)) || '';
+          if (this.opts.background && /foreground/i.test(msg)) {
+            throw new Error("Drag requires foreground: use app('" + this.name + "', {background:false}) then a.drag(from, to, {position:'above'|'below'}).");
+          }
+          throw err;
+        }
         this.lastRef = null;
         this.dirty = true;
         if (__isHalted(r)) { __halted = true; return r; }
@@ -682,13 +721,58 @@ import SereinCore
         return r;
       }
       async click(target) {
+        if (target && typeof target === 'object' && target.x !== undefined && target.y !== undefined) {
+          const r = __unwrap(await __tool('mac_act', {
+            app: this.name, kind: 'click', x: Number(target.x), y: Number(target.y), background: !!this.opts.background,
+          }));
+          this.dirty = true;
+          if (__isHalted(r)) { __halted = true; return r; }
+          return r;
+        }
         return this._actWithRetry(target, __clickRoles, ref => ({ kind: 'click', ref }), 'click');
+      }
+      async doubleClick(target) {
+        if (target && typeof target === 'object' && target.x !== undefined && target.y !== undefined) {
+          const r = __unwrap(await __tool('mac_act', {
+            app: this.name, kind: 'double_click', x: Number(target.x), y: Number(target.y), background: !!this.opts.background,
+          }));
+          this.dirty = true;
+          if (__isHalted(r)) { __halted = true; return r; }
+          return r;
+        }
+        return this._actWithRetry(target, __clickRoles, ref => ({ kind: 'double_click', ref }), 'double_click');
+      }
+      async rightClick(target) {
+        if (target && typeof target === 'object' && target.x !== undefined && target.y !== undefined) {
+          const r = __unwrap(await __tool('mac_act', {
+            app: this.name, kind: 'right_click', x: Number(target.x), y: Number(target.y), background: !!this.opts.background,
+          }));
+          this.dirty = true;
+          if (__isHalted(r)) { __halted = true; return r; }
+          return r;
+        }
+        return this._actWithRetry(target, __clickRoles, ref => ({ kind: 'right_click', ref }), 'right_click');
       }
       async fill(target, text) {
         const s = String(text);
         return this._actWithRetry(target, __editRoles, ref => ({ kind: 'type', ref, text: s }), 'type', { text: s });
       }
-      type(target, text) { return this.fill(target, text); }
+      async typeText(text, opts = {}) {
+        const r = __unwrap(await __tool('mac_act', {
+          app: this.name,
+          kind: 'type',
+          text: String(text),
+          ...(opts.replace ? { replace: true } : {}),
+          background: !!this.opts.background,
+        }));
+        this.dirty = true;
+        if (__isHalted(r)) { __halted = true; return r; }
+        return r;
+      }
+      type(targetOrText, text) {
+        if (text === undefined) return this.typeText(targetOrText);
+        return this.fill(targetOrText, text);
+      }
       async select(target, option) {
         const opt = String(option);
         return this._actWithRetry(target, ['popupbutton', 'combobox', 'pop-up', 'list'], ref => ({ kind: 'select_option', ref, option: opt }), 'select_option', { text: opt });
@@ -791,25 +875,52 @@ import SereinCore
         }
         throw new Error('Timed out waiting for control to disappear: ' + JSON.stringify(target));
       }
-      async key(k, target = null) {
+      async key(k, target = null, repeat = 1) {
+        const count = Math.max(1, Math.min(30, Number(repeat) || 1));
         const ref = target ? await this._ref(target) : this.lastRef;
-        const before = this.last;
-        const r = __unwrap(await __tool('mac_act', {
-          app: this.name,
-          kind: 'key',
-          key: String(k),
-          ...(ref ? { ref } : {}),
-          background: !!this.opts.background,
-        }));
-        if (ref) this.lastRef = ref;
-        this.dirty = this._hasStructuralDelta(r);
-        if (before) {
-          this.trace.push({ before, action: { kind: 'key', key: String(k), ...(ref ? { ref } : {}) }, after: null });
+        let lastRes = null;
+        for (let i = 0; i < count; i++) {
+          const before = this.last;
+          const r = __unwrap(await __tool('mac_act', {
+            app: this.name,
+            kind: 'key',
+            key: String(k),
+            ...(ref ? { ref } : {}),
+            background: !!this.opts.background,
+          }));
+          if (ref) this.lastRef = ref;
+          this.dirty = this._hasStructuralDelta(r);
+          if (before) {
+            this.trace.push({ before, action: { kind: 'key', key: String(k), ...(ref ? { ref } : {}) }, after: null });
+          }
+          lastRes = r;
+          if (__isHalted(r)) { __halted = true; return r; }
+          if (i + 1 < count) await sleep(35);
         }
-        if (__isHalted(r)) { __halted = true; return r; }
-        return r;
+        return lastRes;
       }
-      press(k, target = null) { return this.key(k, target); }
+      press(k, target = null, repeat = 1) { return this.key(k, target, repeat); }
+      async keys(seq, delayMs = 45) {
+        const results = [];
+        for (const item of (seq || [])) {
+          if (typeof item === 'string') {
+            results.push(await this.key(item));
+          } else if (item && typeof item === 'object') {
+            if (item.sleep !== undefined) {
+              await sleep(Number(item.sleep) || 0);
+              continue;
+            }
+            if (item.type !== undefined) {
+              results.push(await this.typeText(item.type, item));
+            } else if (item.key !== undefined) {
+              results.push(await this.key(item.key, item.target ?? null, item.repeat ?? 1));
+            }
+          }
+          if (__halted) break;
+          if (delayMs > 0) await sleep(delayMs);
+        }
+        return results;
+      }
       async scroll(direction = 'down', target = null) {
         const ref = target ? await this._ref(target) : undefined;
         const before = this.last;
@@ -982,8 +1093,18 @@ import SereinCore
     const cdp = (port = 9222) => ({
       pages: () => __tool('cdp_pages', { port }).then(r => r.pages ?? []),
       snapshot: (pageIndex = 0) => __tool('cdp_snapshot', { port, pageIndex }),
-      click: (selector, pageIndex = 0) => __tool('cdp_act', { port, pageIndex, kind: 'click', selector: String(selector) }),
+      axTree: (pageIndex = 0) => __tool('cdp_ax_snapshot', { port, pageIndex }),
+      click: (selector, opts = 0) => {
+        const isObj = opts && typeof opts === 'object';
+        const pageIndex = isObj ? (opts.pageIndex ?? 0) : (Number(opts) || 0);
+        const trusted = isObj ? !!opts.trusted : false;
+        return __tool('cdp_act', { port, pageIndex, kind: 'click', selector: String(selector), trusted });
+      },
+      doubleClick: (selector, pageIndex = 0) => __tool('cdp_act', { port, pageIndex, kind: 'double_click', selector: String(selector), trusted: true }),
+      hover: (selector, pageIndex = 0) => __tool('cdp_act', { port, pageIndex, kind: 'hover', selector: String(selector), trusted: true }),
       fill: (selector, text, pageIndex = 0) => __tool('cdp_act', { port, pageIndex, kind: 'fill', selector: String(selector), text: String(text) }),
+      type: (text, selector = '', pageIndex = 0) => __tool('cdp_act', { port, pageIndex, kind: 'type', selector: String(selector), text: String(text) }),
+      press: (key, selector = '', pageIndex = 0) => __tool('cdp_act', { port, pageIndex, kind: 'press', selector: String(selector), text: String(key) }),
       select: (selector, value, pageIndex = 0) => __tool('cdp_act', { port, pageIndex, kind: 'select', selector: String(selector), text: String(value) }),
       check: (selector, pageIndex = 0) => __tool('cdp_act', { port, pageIndex, kind: 'check', selector: String(selector) }),
     });
