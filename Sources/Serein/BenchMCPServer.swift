@@ -234,7 +234,7 @@ private struct BenchPayload: @unchecked Sendable {
       } else if let remembered = MacControl.shared.lastObservedBackground(for: appName, taskID: taskID) {
         bg = remembered
       } else {
-        bg = (kind != "drag" && kind != "hover")
+        bg = (kind != "drag" && kind != "hover" && kind != "double_click" && kind != "right_click")
       }
       return try await MacControl.shared.act(
         arguments,
