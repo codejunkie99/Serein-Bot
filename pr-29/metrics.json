@@ -1,0 +1,12 @@
+{
+  "title": "Cua Driver Bench: the three failing tasks",
+  "machine": "Apple M5 Ultra, macOS 27.2, debug build, Serein's built-in Linux computer (Debian 13 arm64, 1920x1080), Cua Driver cua-driver-rs v0.53.2; one live run per task",
+  "metrics": [
+    {"name": "MB-09 score (drag to reorder)", "unit": "score", "better": "higher",
+     "command": "SEREIN_BENCH_CUA=1 Serein --bench-cua MB-09", "before": 0.05, "after": 1.0},
+    {"name": "CDB-G02 score (calendar, chat, Calc workbook)", "unit": "score", "better": "higher",
+     "command": "SEREIN_BENCH_CUA=1 Serein --bench-cua CDB-G02", "before": 0.8, "after": 1.0},
+    {"name": "CDB-G03 score (mail, Calc, GnuCash reconciliation)", "unit": "score", "better": "higher",
+     "command": "SEREIN_BENCH_CUA=1 Serein --bench-cua CDB-G03", "before": 0.45, "after": 0.45}
+  ]
+}

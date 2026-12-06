@@ -1,0 +1,57 @@
+{
+  "title": "Cua Driver Bench: the three failing tasks",
+  "machine": "Apple M5 Ultra, macOS 27.2, debug build, Serein's built-in Linux computer (Debian 13 arm64, 1920x1080), Cua Driver cua-driver-rs v0.53.2; one live run per task",
+  "metrics": [
+    {
+      "name": "MB-09 score (drag to reorder)",
+      "unit": "score",
+      "better": "higher",
+      "command": "SEREIN_BENCH_CUA=1 Serein --bench-cua MB-09",
+      "before": [
+        0.05
+      ],
+      "after": [
+        1.0
+      ],
+      "beforeMedian": 0.05,
+      "afterMedian": 1.0,
+      "changePercent": 1900.0,
+      "verdict": "better",
+      "chart": "charts/mb-09-score-drag-to-reorder.svg"
+    },
+    {
+      "name": "CDB-G02 score (calendar, chat, Calc workbook)",
+      "unit": "score",
+      "better": "higher",
+      "command": "SEREIN_BENCH_CUA=1 Serein --bench-cua CDB-G02",
+      "before": [
+        0.8
+      ],
+      "after": [
+        1.0
+      ],
+      "beforeMedian": 0.8,
+      "afterMedian": 1.0,
+      "changePercent": 25.0,
+      "verdict": "better",
+      "chart": "charts/cdb-g02-score-calendar-chat-calc-workbook.svg"
+    },
+    {
+      "name": "CDB-G03 score (mail, Calc, GnuCash reconciliation)",
+      "unit": "score",
+      "better": "higher",
+      "command": "SEREIN_BENCH_CUA=1 Serein --bench-cua CDB-G03",
+      "before": [
+        0.45
+      ],
+      "after": [
+        0.45
+      ],
+      "beforeMedian": 0.45,
+      "afterMedian": 0.45,
+      "changePercent": 0.0,
+      "verdict": "within noise",
+      "chart": "charts/cdb-g03-score-mail-calc-gnucash-reconciliation.svg"
+    }
+  ]
+}
