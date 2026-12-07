@@ -1,0 +1,12 @@
+{
+  "title": "Assistant checks: no regressions",
+  "machine": "Apple silicon Mac, macOS 27.2, debug build (swift build), merge-base 668e720 vs feat/session-control",
+  "metrics": [
+    {"name": "Assistant core check parts passing", "unit": "parts", "better": "higher",
+     "command": "for each of the 135 suites: SEREIN_ONLY=<suite> .build/debug/Serein --verify-assistant-core",
+     "before": 132, "after": 132},
+    {"name": "Assistant core check parts failing (noQueue, swarm, modelRegistry on both sides)", "unit": "parts", "better": "lower",
+     "command": "same run; failures counted",
+     "before": 3, "after": 3}
+  ]
+}
