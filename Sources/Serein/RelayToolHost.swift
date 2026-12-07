@@ -118,7 +118,7 @@ import SereinCore
     case "agent_status":
       if let run = a["run"] as? String { return try status(of: run, detailed: true) }
       return overview()
-    case "sessions_overview", "sessions_list", "session_read": return try await sessionTool(name, a)
+    case "sessions_overview", "sessions_list", "session_read", "session_send": return try await sessionTool(name, a)
     case "agent_send": return try await send(a)
     case "agent_wait": return try await wait(a)
     case "agent_stop": return try stop(a) // Stopping a run Serein started only ends work; it never acts.
@@ -1385,7 +1385,7 @@ import SereinCore
   /// `ownTab`: the run works in the person's own tab, which asks first below Allow all; at Allow
   /// all the person's words that sent it from that tab are the yes. A no, a timeout or an error
   /// starts and sends nothing.
-  private func gateRun(
+  func gateRun(
     _ effect: ApprovalGate.Effect, title: String, detail: String, button: String, more: String? = nil,
     moreName: String = "the details", declined: String = "The user declined this delegated run.",
     task: Bool = false, ownTab: Bool = false

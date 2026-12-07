@@ -303,26 +303,7 @@ import SwiftUI
     _ command: (arguments: [String], stdin: String?), driver: HarnessDriver, link: SessionLink, executable: String,
     folder: String?, thread: String, ended: @escaping @MainActor (Bool) -> Void
   ) {
-    let process = Process()
-    process.executableURL = URL(fileURLWithPath: executable)
-    process.arguments = command.arguments
-    // The harnesses Serein already runs under sandbox-exec (they keep no sandbox of their own)
-    // reply under a profile that closes only Serein's own data and settings service, so a page in
-    // the reply's context cannot have them read the library. Their own homes stay open. The others
-    // (Claude Code, Codex, Cursor, OpenCode) sandbox their own commands, which a
-    // second sandbox around them would break.
-    if HarnessPolicy.ownSetupDrivers.contains(driver) || driver.wire == .piJSON {
-      process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
-      process.arguments = ["-p", AgentFileGuard.sereinDataProfile(
-        home: FileManager.default.homeDirectoryForCurrentUser, library: AgentAccess.defaultRoot), executable] + command.arguments
-    }
-    var environment = HarnessRegistry.shared.environment(Provider(driver), executable: executable)
-    if let folder {
-      process.currentDirectoryURL = URL(fileURLWithPath: folder)
-      // OpenCode takes its folder from PWD, which would otherwise be Serein's own.
-      environment["PWD"] = folder
-    }
-    process.environment = environment
+    let process = Self.replyProcess(command.arguments, driver: driver, executable: executable, folder: folder)
     let input = Pipe()
     let output = Pipe()
     process.standardInput = command.stdin == nil ? FileHandle.nullDevice : input
@@ -378,6 +359,31 @@ import SwiftUI
     }
     replyProcess = process
     watchReply(process, chat: transcriptPath ?? link.file, started: Date(), lastOutput: { lastOutput.withLock { $0 } })
+  }
+  /// The harness's own CLI set up to answer on one chat in `folder`, not yet started: shared by the
+  /// thread's reply and the assistant's `session_send` (SessionSender).
+  static func replyProcess(_ arguments: [String], driver: HarnessDriver, executable: String, folder: String?) -> Process {
+    let process = Process()
+    process.executableURL = URL(fileURLWithPath: executable)
+    process.arguments = arguments
+    // The harnesses Serein already runs under sandbox-exec (they keep no sandbox of their own)
+    // reply under a profile that closes only Serein's own data and settings service, so a page in
+    // the reply's context cannot have them read the library. Their own homes stay open. The others
+    // (Claude Code, Codex, Cursor, OpenCode) sandbox their own commands, which a
+    // second sandbox around them would break.
+    if HarnessPolicy.ownSetupDrivers.contains(driver) || driver.wire == .piJSON {
+      process.executableURL = URL(fileURLWithPath: "/usr/bin/sandbox-exec")
+      process.arguments = ["-p", AgentFileGuard.sereinDataProfile(
+        home: FileManager.default.homeDirectoryForCurrentUser, library: AgentAccess.defaultRoot), executable] + arguments
+    }
+    var environment = HarnessRegistry.shared.environment(Provider(driver), executable: executable)
+    if let folder {
+      process.currentDirectoryURL = URL(fileURLWithPath: folder)
+      // OpenCode takes its folder from PWD, which would otherwise be Serein's own.
+      environment["PWD"] = folder
+    }
+    process.environment = environment
+    return process
   }
   /// The relay's limits hold here too (RelayOrchestrator.limits, 60 min in all and 10 min with
   /// nothing new): a reply whose CLI neither prints nor writes in its chat's folder ends as Stop

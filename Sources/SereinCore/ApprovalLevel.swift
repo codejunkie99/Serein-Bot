@@ -359,6 +359,25 @@ public enum ApprovalCopy {
     return (heading, "\(provider) works on them in run \(run), with the access that task already has. You can stop it any time.\nMessage: " + String(text.prefix(300)))
   }
 
+  /// A message from Serein's assistant to one of the person's AI app chats (`session_send`).
+  /// `copy`: it goes on in a copy. `live`: it goes into the session where it runs now, before
+  /// its next step (`now`) or after its current work.
+  public static func sendSession(
+    app: String, title: String, project: String, copy: Bool, text: String, live: Bool = false, now: Bool = true
+  ) -> (title: String, detail: String) {
+    let name = title.trimmingCharacters(in: .whitespacesAndNewlines)
+    let heading = name.isEmpty ? "Send a message to your \(app) chat?" : "Send a message to “\(String(name.prefix(60)))” in \(app)?"
+    let place = project.isEmpty ? "" : " in \(project)"
+    var how = ""
+    if copy { how = " \(app) still has this chat open, so it goes on in a copy and the original is unchanged." }
+    if live {
+      how = now
+        ? " It goes into the chat where it runs now, before \(app)'s next step, even mid-work. Every window on that chat shows it."
+        : " It goes into the chat where it runs now, after \(app) finishes its current work. Every window on that chat shows it."
+    }
+    return (heading, "\(app) works on it\(place) with the access you already gave \(app), and may change files and run commands.\(how)\nMessage: " + String(text.prefix(300)))
+  }
+
   /// A plugin tool: “Allow “Notes demo” to “clear notes”?” Its arguments go under “Show the
   /// details” (`details(_:)`), not in the sentence.
   public static func plugin(name: String, tool: String, risk: PluginManifest.Risk)

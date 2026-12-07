@@ -284,6 +284,7 @@ public struct AgentStep: Codable, Equatable, Identifiable {
     case "sessions_overview": return "Looked over your AI chats"
     case "sessions_list": return "Listed your AI chats"
     case "session_read": return "Read an AI chat"
+    case "session_send": return "Sent a message to an AI chat"
     case "chats_search": return "Searched your other chats"
     case "reminder_create_apple": return "Proposed a reminder" + quoted("title")
     case "contacts_find": return "Looked up a contact"
