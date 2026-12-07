@@ -38,6 +38,7 @@ extension RelayToolHost {
     switch name {
     case "sessions_overview": return await sessionsOverview()
     case "sessions_list": return sessionsList(a)
+    case "session_send": return try await sessionSend(a)
     default: return try await sessionRead(a)
     }
   }
@@ -193,6 +194,81 @@ extension RelayToolHost {
       "id": Self.id(chat), "app": Self.app(chat), "project": Self.project(chat.cwd), "title_untrusted": Self.title(chat.title),
       "when": Self.stamp(chat.date), "messages": messages, "earlier_left_out": history.messages.count > messages.count,
     ]
+  }
+}
+
+extension RelayToolHost {
+  // MARK: session_send
+
+  /// Sends the assistant's message on one of the person's AI app chats (SessionSender), after the
+  /// card a delegated run's new instructions get (`gateRun`, a change). With no text it only
+  /// waits for the send already going.
+  fileprivate func sessionSend(_ a: [String: Any]) async throws -> [String: Any] {
+    let raw = (a["id"] as? String)?.trimmingCharacters(in: .whitespaces) ?? ""
+    let text = (a["text"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    let wait = min(max((a["wait"] as? Int) ?? 60, 0), SessionSend.maxWait)
+    guard let chat = Self.sendableChat(raw) else { throw SereinError.invalid("No chat has that id. Use sessions_list to find it.") }
+    let id = chat.provider + ":" + chat.id
+    let sender = SessionSender.shared
+    if text.isEmpty {
+      guard let job = await sender.wait(id, seconds: wait) else { throw SereinError.invalid("text is required: nothing is being sent to this chat.") }
+      return await Self.sendResult(id, job)
+    }
+    guard text.count <= SessionSend.textLimit else { throw SereinError.invalid("The message is too long. Keep it under \(SessionSend.textLimit) characters.") }
+    guard let link = LinkedSessions.link(for: chat), let driver = HarnessDriver(rawValue: link.driver) else {
+      throw SereinError.invalid("Serein cannot send to this chat.")
+    }
+    _ = driver
+    let when = (a["when"] as? String)?.lowercased() ?? "now"
+    guard when == "now" || when == "after" else { throw SereinError.invalid("when is now or after.") }
+    // Decided before the card, so the person is never asked for a send that cannot happen.
+    let prepared = try await sender.prepare(chatID: id, chat: chat, link: link, after: when == "after")
+    var live = false
+    if case .steer = prepared.plan { live = true }
+    let card = ApprovalCopy.sendSession(
+      app: prepared.app, title: AgentPrivacy.redact(chat.title, limit: 120),
+      project: chat.cwd.isEmpty ? "" : URL(fileURLWithPath: chat.cwd).lastPathComponent,
+      copy: prepared.plan == .copy, text: text, live: live, now: when == "now")
+    try await gateRun(.change, title: card.title, detail: card.detail, button: "Send", more: text, moreName: "the message",
+                      declined: "The person declined sending this message.")
+    _ = try await sender.send(prepared, text: text)
+    guard let job = await sender.wait(id, seconds: wait) else { return ["id": id, "state": "working"] }
+    return await Self.sendResult(id, job)
+  }
+
+  private static func sendableChat(_ raw: String) -> DiscoveredSession? {
+    let chats = SessionHistoryStore.shared.history.sessions
+    if let chat = chats.first(where: { $0.provider + ":" + $0.id == raw || $0.id == raw }) { return chat }
+    guard let session = ExternalSessionStore.shared.sessions.first(where: { $0.id == raw }) else { return nil }
+    let prefix = session.driver.rawValue + ":"
+    let native = session.id.hasPrefix(prefix) ? String(session.id.dropFirst(prefix.count)) : session.id
+    return DiscoveredSession(provider: session.driver.rawValue, id: native, cwd: session.cwd ?? "", title: session.title,
+                             date: session.updatedAt, file: session.log)
+  }
+
+  /// The send as the assistant reads it: working, or done with the app's answer.
+  private static func sendResult(_ id: String, _ job: SessionSender.Job) async -> [String: Any] {
+    var out: [String: Any] = ["id": id, "app": job.app]
+    let now = job.link.driver + ":" + job.link.nativeID
+    if now != id { out["copy_id"] = now }
+    if job.copy { out["note"] = "This went on in a copy of the chat; the original is unchanged. Use copy_id from now on." }
+    if let delivery = job.delivery {
+      out["delivered"] = delivery == .steer ? "into the running chat, before its next step" : "into the chat, after its current work"
+    }
+    guard job.ended != nil else {
+      out["state"] = "working"
+      return out
+    }
+    out["state"] = job.ok ? "done" : "failed"
+    if let problem = job.problem { out["problem"] = problem }
+    var reply = job.reply
+    if reply == nil { reply = await SessionSender.liveReply(job) }
+    if reply == nil {
+      let codex = HarnessRegistry.shared.executable(Provider(.codex))
+      reply = (try? await LinkedSessionMonitor.read(job.link, codex: codex))?.messages.last(where: { $0.role != "you" })?.text
+    }
+    if let reply, !reply.isEmpty { out["answer_untrusted"] = AgentPrivacy.redact(String(reply.prefix(4_000))) }
+    return out
   }
 }
 

@@ -1037,6 +1037,15 @@ if CommandLine.arguments.contains("--verify-assistant-core") {
 // Bounded model checkers over the team reducers; no window, no files (SereinCore/Formal).
 if CommandLine.arguments.contains("--verify-formal") { exit(FormalCheck.run(CommandLine.arguments) ? 0 : 1) }
 #if DEBUG
+if CommandLine.arguments.contains("--verify-session-send-live") {
+  app.setActivationPolicy(.prohibited)
+  Task { @MainActor in
+    do { try await checkSessionSendLive(CommandLine.arguments); exit(0) }
+    catch { fputs("FAIL: \(error.localizedDescription)\n", stderr); exit(1) }
+  }
+  app.run()
+  exit(1)
+}
 if CommandLine.arguments.contains("--verify-devices") {
   app.setActivationPolicy(.prohibited)
   Task { @MainActor in
@@ -1298,8 +1307,9 @@ if CommandLine.arguments.contains("--verify-external-sessions") {
     app.setActivationPolicy(.prohibited)
     checkExternalSessionDisplay()
     checkAntigravitySessions()
+    checkSessionSend()
   }
-  FileHandle.standardOutput.write(Data("PASS: external session counts, project markers, completion cleanup and read-only display; Antigravity's past and working chats\n".utf8))
+  FileHandle.standardOutput.write(Data("PASS: external session counts, project markers, completion cleanup and read-only display; Antigravity's past and working chats; session_send plans and commands\n".utf8))
   exit(0)
 }
 if CommandLine.arguments.contains("--verify-tab-drag") {
